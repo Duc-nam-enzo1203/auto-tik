@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoTik - TikTok Shop Auto Reply</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="sp-header">
+    <div class="sp-brand">
+      <img src="../../icons/icon48.png" alt="AutoTik" class="sp-logo" />
+      <div>
+        <h1>AutoTik</h1>
+        <p class="sp-subtitle">TikTok Shop Seller Center</p>
+      </div>
+    </div>
+    <label class="switch" title="Bật / Tắt AutoTik">
+      <input type="checkbox" id="enabledToggle" />
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <nav class="sp-tabs">
+    <button class="tab-btn active" data-tab="dashboard">Tổng quan</button>
+    <button class="tab-btn" data-tab="rules">Rules</button>
+    <button class="tab-btn" data-tab="kb">Tài liệu</button>
+    <button class="tab-btn" data-tab="ai">Gemini AI</button>
+    <button class="tab-btn" data-tab="advanced">Nâng cao</button>
+  </nav>
+
+  <main class="sp-content">
+    <!-- TAB 1: DASHBOARD -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <div class="card">
+        <div class="card-title">Chế độ hoạt động</div>
+        <div class="mode-group">
+          <label class="radio-card">
+            <input type="radio" name="mode" value="copilot" />
+            <div>
+              <strong>Copilot (Chờ duyệt)</strong>
+              <span>Điền sẵn câu trả lời vào ô chat để nhân viên kiểm tra & bấm gửi.</span>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="mode" value="auto" />
+            <div>
+              <strong>Auto-send (Tự động gửi)</strong>
+              <span>Tự động gửi sau độ trễ an toàn và quét tin chưa đọc.</span>
+            </div>
+          </label>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoScanUnread" />
+          <span>Tự động click mở hội thoại chưa đọc (khi bật Auto-send)</span>
+        </label>
+
+        <div class="btn-row">
+          <button id="scanNowBtn" class="btn btn-primary" type="button">Quét ngay</button>
+          <span id="statusHint" class="hint-text"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Cần nhân viên xử lý (<span id="handoffCount">0</span>)</div>
+        </div>
+        <div id="handoffList" class="list-box empty-state">Không có cảnh báo nào.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Nhật ký hoạt động</div>
+          <button id="clearLogsBtn" class="btn-link" type="button">Xóa log</button>
+        </div>
+        <div id="logsList" class="list-box empty-state">Chưa có hoạt động nào.</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: RULES -->
+    <section id="tab-rules" class="tab-panel">
+      <div class="card">
+        <div class="card-title">Thêm / Sửa Rule từ khóa</div>
+        <form id="ruleForm" class="form-stack">
+          <input type="hidden" id="ruleId" />
+          <label>
+            <span>Tên Rule</span>
+            <input type="text" id="ruleName" placeholder="VD: Hỏi bảng size" required />
+          </label>
+          <label>
+            <span>Từ khóa (cách nhau bởi dấu phẩy)</span>
+            <input type="text" id="ruleKeywords" placeholder="VD: bảng size, chọn size, nặng bao nhiêu kg" required />
+          </label>
+          <div class="grid-2">
+            <label>
+              <span>Kiểu khớp</span>
+              <select id="ruleMatchType">
+                <option value="contains">Chứa từ khóa</option>
+                <option value="exact">Khớp chính xác</option>
+                <option value="regex">Regex</option>
+              </select>
+            </label>
+            <label>
+              <span>Độ ưu tiên (nhỏ = trước)</span>
+              <input type="number" id="rulePriority" value="20" min="1" max="999" />
+            </label>
+          </div>
+          <label>
+            <span>Câu trả lời mẫu</span>
+            <textarea id="ruleReply" rows="3" placeholder="Nhập nội dung trả lời..." required></textarea>
+          </label>
+          <div class="btn-row">
+            <button type="submit" class="btn btn-primary">Lưu Rule</button>
+            <button type="button" id="cancelRuleBtn" class="btn btn-secondary" style="display:none;">Hủy sửa</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Danh sách Rules (<span id="rulesCount">0</span>)</div>
+        <div id="rulesList" class="list-box"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LOCAL KB CHATBOT -->
+    <section id="tab-kb" class="tab-panel">
+      <div class="card form-stack">
+        <div class="card-title">Chatbot Tài liệu (Chạy Offline không cần API)</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="useLocalKb" />
+          <span>Bật Chatbot trả lời tự động theo tài liệu đã nạp</span>
+        </label>
+        <label>
+          <span>Tải lên file tài liệu (.txt, .md, .csv, .json)</span>
+          <input type="file" id="kbFileInput" accept=".txt,.md,.csv,.json" multiple />
+        </label>
+        <label>
+          <span>Hoặc dán trực tiếp nội dung tài liệu</span>
+          <input type="text" id="kbDocName" placeholder="Tên tài liệu (VD: Chính sách & Sản phẩm)" />
+        </label>
+        <textarea id="kbPasteText" rows="5" placeholder="Ví dụ:&#10;Hỏi: Áo sweater có những size nào?&#10;Đáp: Dạ áo có size M (dưới 60kg), L (61-70kg), XL (71-82kg) ạ!&#10;&#10;(Hoặc dán các đoạn mô tả sản phẩm cách nhau bởi 1 dòng trống)"></textarea>
+        <div class="btn-row">
+          <button type="button" id="addKbTextBtn" class="btn btn-primary">Nạp tài liệu</button>
+          <span id="kbSaveHint" class="hint-text"></span>
+        </div>
+      </div>
+
+      <div class="card form-stack">
+        <div class="card-title">Thử hỏi Chatbot ngay</div>
+        <div class="input-group">
+          <input type="text" id="kbTestQuery" placeholder="Nhập câu hỏi thử của khách..." />
+          <button type="button" id="kbTestBtn" class="btn btn-secondary">Hỏi thử</button>
+        </div>
+        <div id="kbTestOutput" class="hint-text"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Tài liệu đã nạp (<span id="kbDocsCount">0</span>)</div>
+        <div id="kbDocsList" class="list-box empty-state">Chưa có tài liệu nào.</div>
+      </div>
+    </section>
+
+    <!-- TAB 4: GEMINI AI & SHOP -->
+    <section id="tab-ai" class="tab-panel">
+      <div class="card form-stack">
+        <div class="card-title">Cấu hình Google Gemini API</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="useGeminiFallback" />
+          <span>Dùng Gemini AI trả lời khi không khớp Rule</span>
+        </label>
+        <label>
+          <span>Gemini API Key</span>
+          <div class="input-group">
+            <input type="password" id="geminiApiKey" placeholder="AIza..." />
+            <button type="button" id="toggleKeyBtn" class="btn btn-secondary">Hiện</button>
+          </div>
+        </label>
+        <label>
+          <span>Model Gemini</span>
+          <select id="geminiModel"></select>
+        </label>
+        <div class="btn-row">
+          <button type="button" id="testGeminiBtn" class="btn btn-secondary">Test kết nối Gemini</button>
+          <span id="geminiTestResult" class="hint-text"></span>
+        </div>
+      </div>
+
+      <div class="card form-stack">
+        <div class="card-title">Ngữ cảnh Shop & Human Handoff</div>
+        <label>
+          <span>Tên Shop</span>
+          <input type="text" id="shopName" placeholder="VD: Thời trang ABC" />
+        </label>
+        <label>
+          <span>Prompt hướng dẫn AI</span>
+          <textarea id="shopPrompt" rows="5"></textarea>
+        </label>
+        <label>
+          <span>FAQ & Thông tin sản phẩm/chính sách chung</span>
+          <textarea id="shopFaq" rows="4"></textarea>
+        </label>
+        <label>
+          <span>Từ khóa chuyển nhân viên (cách nhau bởi dấu phẩy)</span>
+          <textarea id="handoffKeywords" rows="3"></textarea>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="handoffOnMediaOnly" />
+          <span>Chuyển nhân viên nếu khách chỉ gửi ảnh/video không kèm chữ</span>
+        </label>
+        <button type="button" id="saveAiSettingsBtn" class="btn btn-primary">Lưu cấu hình AI & Shop</button>
+        <span id="aiSaveStatus" class="hint-text"></span>
+      </div>
+    </section>
+
+    <!-- TAB 4: ADVANCED -->
+    <section id="tab-advanced" class="tab-panel">
+      <div class="card form-stack">
+        <div class="card-title">Độ trễ an toàn (Anti-spam)</div>
+        <div class="grid-3">
+          <label>
+            <span>Delay tối thiểu (ms)</span>
+            <input type="number" id="minDelayMs" min="500" step="100" />
+          </label>
+          <label>
+            <span>Delay tối đa (ms)</span>
+            <input type="number" id="maxDelayMs" min="500" step="100" />
+          </label>
+          <label>
+            <span>Chu kỳ quét (ms)</span>
+            <input type="number" id="scanIntervalMs" min="2000" step="500" />
+          </label>
+        </div>
+        <button type="button" id="saveTimingBtn" class="btn btn-primary">Lưu thời gian</button>
+      </div>
+
+      <div class="card form-stack">
+        <div class="card-title">Kiểm tra & Tùy chỉnh DOM Selectors</div>
+        <p class="hint-text">Dùng khi TikTok Shop Seller Center cập nhật giao diện.</p>
+        <div class="btn-row">
+          <button type="button" id="diagnoseBtn" class="btn btn-secondary">Kiểm tra Selector trên tab hiện tại</button>
+        </div>
+        <div id="diagnoseResult" class="diagnose-box"></div>
+        <label>
+          <span>Custom Selectors (JSON, để trống nếu dùng mặc định)</span>
+          <textarea id="customSelectorsJson" rows="6" placeholder='{"chatInput": ["textarea.my-selector"]}'></textarea>
+        </label>
+        <div class="btn-row">
+          <button type="button" id="saveSelectorsBtn" class="btn btn-primary">Lưu Selectors</button>
+          <button type="button" id="resetSelectorsBtn" class="btn btn-secondary">Khôi phục mặc định</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

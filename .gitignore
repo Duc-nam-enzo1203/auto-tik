@@ -1,0 +1,13 @@
+# Local DOM snapshot containing shop customer data
+dom.txt
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Dependencies & logs
+node_modules/
+*.log
+.env
