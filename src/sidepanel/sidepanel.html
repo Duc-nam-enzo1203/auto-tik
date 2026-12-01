@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoTik - TikTok Shop Auto Reply</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
+
 <body>
   <header class="sp-header">
     <div class="sp-brand">
@@ -55,6 +57,19 @@
           <input type="checkbox" id="autoScanUnread" />
           <span>Tự động click mở hội thoại chưa đọc (khi bật Auto-send)</span>
         </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="onlyReplyUnreplied" />
+          <span>Chỉ trả lời hội thoại có nhãn "Chưa trả lời" (bỏ qua Đã đóng)</span>
+        </label>
+
+        <div class="checkbox-row" style="justify-content:space-between;">
+          <label class="checkbox-row" style="margin:0;">
+            <input type="checkbox" id="learnUserStyle" />
+            <span>Tự học phong cách trả lời (<span id="learnedCount">0</span> mẫu)</span>
+          </label>
+          <button id="clearLearnedBtn" class="btn-link" type="button">Xóa mẫu học</button>
+        </div>
 
         <div class="btn-row">
           <button id="scanNowBtn" class="btn btn-primary" type="button">Quét ngay</button>
@@ -139,7 +154,8 @@
           <span>Hoặc dán trực tiếp nội dung tài liệu</span>
           <input type="text" id="kbDocName" placeholder="Tên tài liệu (VD: Chính sách & Sản phẩm)" />
         </label>
-        <textarea id="kbPasteText" rows="5" placeholder="Ví dụ:&#10;Hỏi: Áo sweater có những size nào?&#10;Đáp: Dạ áo có size M (dưới 60kg), L (61-70kg), XL (71-82kg) ạ!&#10;&#10;(Hoặc dán các đoạn mô tả sản phẩm cách nhau bởi 1 dòng trống)"></textarea>
+        <textarea id="kbPasteText" rows="5"
+          placeholder="Ví dụ:&#10;Hỏi: Áo sweater có những size nào?&#10;Đáp: Dạ áo có size M (dưới 60kg), L (61-70kg), XL (71-82kg) ạ!&#10;&#10;(Hoặc dán các đoạn mô tả sản phẩm cách nhau bởi 1 dòng trống)"></textarea>
         <div class="btn-row">
           <button type="button" id="addKbTextBtn" class="btn btn-primary">Nạp tài liệu</button>
           <span id="kbSaveHint" class="hint-text"></span>
@@ -156,8 +172,18 @@
       </div>
 
       <div class="card">
-        <div class="card-title">Tài liệu đã nạp (<span id="kbDocsCount">0</span>)</div>
+        <div class="card-header">
+          <div class="card-title">Tài liệu đã nạp (<span id="kbDocsCount">0</span>)</div>
+          <button id="resetDefaultKbBtn" class="btn-link" type="button">Nạp mặc định</button>
+        </div>
         <div id="kbDocsList" class="list-box empty-state">Chưa có tài liệu nào.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Mẫu câu đã tự học (<span id="learnedListCount">0</span>)</div>
+        </div>
+        <div id="learnedExamplesList" class="list-box empty-state">Chưa học mẫu câu nào từ nhân viên.</div>
       </div>
     </section>
 
@@ -255,4 +281,5 @@
 
   <script type="module" src="sidepanel.js"></script>
 </body>
+
 </html>

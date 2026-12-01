@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_RULES,
 } from './constants.js';
+import { DEFAULT_KB_DOCS } from './default-kb.js';
 
 /**
  * Reads settings merged with defaults.
@@ -159,7 +160,11 @@ export async function saveCustomSelectors(selectors) {
  */
 export async function getKbDocs() {
   const data = await chrome.storage.local.get(STORAGE_KEYS.KB_DOCS);
-  return Array.isArray(data[STORAGE_KEYS.KB_DOCS]) ? data[STORAGE_KEYS.KB_DOCS] : [];
+  if (!Array.isArray(data[STORAGE_KEYS.KB_DOCS])) {
+    await chrome.storage.local.set({ [STORAGE_KEYS.KB_DOCS]: DEFAULT_KB_DOCS });
+    return [...DEFAULT_KB_DOCS];
+  }
+  return data[STORAGE_KEYS.KB_DOCS];
 }
 
 export async function saveKbDocs(docs) {
@@ -176,4 +181,20 @@ export async function getAllKbChunks() {
     }
   }
   return all;
+}
+
+export async function getLearnedExamples() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.LEARNED_EXAMPLES);
+  return Array.isArray(data[STORAGE_KEYS.LEARNED_EXAMPLES])
+    ? data[STORAGE_KEYS.LEARNED_EXAMPLES]
+    : [];
+}
+
+export async function saveLearnedExamples(examples) {
+  await chrome.storage.local.set({ [STORAGE_KEYS.LEARNED_EXAMPLES]: examples });
+  return examples;
+}
+
+export async function clearLearnedExamples() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.LEARNED_EXAMPLES]: [] });
 }

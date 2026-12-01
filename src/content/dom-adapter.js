@@ -78,9 +78,26 @@
     }
     // Layout fallback for obfuscated React classes (shop messages align right)
     try {
-      const style = window.getComputedStyle(msgEl);
-      if (style.alignSelf === 'flex-end' || style.justifyContent === 'flex-end') {
-        return true;
+      const targets = [msgEl, msgEl.firstElementChild].filter(Boolean);
+      for (const t of targets) {
+        const style = window.getComputedStyle(t);
+        if (
+          style.alignSelf === 'flex-end' ||
+          style.justifyContent === 'flex-end' ||
+          style.flexDirection === 'row-reverse'
+        ) {
+          return true;
+        }
+      }
+      // Geometric fallback: bubble sits on the right half of the message row
+      const bubble = queryFirst(activeSelectors.messageText, msgEl);
+      const rowRect = msgEl.getBoundingClientRect();
+      if (bubble && rowRect.width > 120) {
+        const bRect = bubble.getBoundingClientRect();
+        const rowCenter = rowRect.left + rowRect.width / 2;
+        if (bRect.left > rowCenter - 20 && bRect.right > rowRect.right - 80) {
+          return true;
+        }
       }
     } catch {
       // Ignore
@@ -184,6 +201,69 @@
   }
 
   /**
+   * Checks whether the currently active conversation has "Chưa trả lời" / "Unreplied" status
+   * in the left conversation list (so we don't reply to "Đã đóng" or already-replied threads).
+   */
+  function isActiveConversationUnreplied(customerName) {
+    const cleanTarget = (customerName || '').trim().toLowerCase();
+    const items = queryAll(activeSelectors.conversationItem, document);
+
+    let activeRow = null;
+    for (const item of items) {
+      const cls = String(item.className || '').toLowerCase();
+      const isSelected =
+        item.getAttribute('aria-selected') === 'true' ||
+        cls.includes('active') ||
+        cls.includes('selected');
+      if (isSelected) {
+        activeRow = item;
+        break;
+      }
+      if (cleanTarget) {
+        const nameEl = queryFirst(activeSelectors.conversationCustomerName, item);
+        const rowName = (nameEl?.textContent || '').trim().toLowerCase();
+        if (rowName && rowName === cleanTarget) {
+          activeRow = item;
+        }
+      }
+    }
+
+    if (activeRow) {
+      const rowText = (activeRow.innerText || '').toLowerCase();
+      if (rowText.includes('đã đóng') || rowText.includes('đã trả lời') || rowText.includes('closed') || rowText.includes('replied')) {
+        return false;
+      }
+      if (rowText.includes('chưa trả lời') || rowText.includes('unreplied')) {
+        return true;
+      }
+      const badgeEl = queryFirst(activeSelectors.unreadBadge, activeRow);
+      if (badgeEl) {
+        const style = window.getComputedStyle(badgeEl);
+        if (style.display !== 'none' && style.visibility !== 'hidden') {
+          return true;
+        }
+      }
+    }
+
+    // If chat input is missing (e.g. closed chat), cannot reply
+    const hasInput = Boolean(queryFirst(activeSelectors.chatInput, document));
+    if (!hasInput) return false;
+
+    // Fallback: if not explicitly marked closed/replied and input is active, allow when customer spoke last
+    return true;
+  }
+
+  function isTikTokBuiltInBotMessage(msgEl, rawText) {
+    const txt = (rawText || msgEl?.textContent || '').toLowerCase();
+    return (
+      txt.includes('câu trả lời tự động từ chatbot') ||
+      txt.includes('câu trả lời tự động từ lời chào') ||
+      txt.includes('auto-reply from chatbot') ||
+      txt.includes('auto-reply from greeting')
+    );
+  }
+
+  /**
    * Reads the currently open chat thread, product card, and order card.
    */
   function getActiveConversation() {
@@ -197,10 +277,20 @@
       const shop = isShopMessage(el);
       const buyer = isBuyerMessage(el);
       // Skip system notices (e.g., "Cuộc trò chuyện đã được chỉ định cho...") that have neither self nor other bubble
-      if (!shop && !buyer && el.querySelector('.chatd-message--left') && !el.querySelector('.chatd-bubble--other')) {
-        continue;
+      if (!shop && !buyer) {
+        if (el.querySelector('.chatd-message--left') && !el.querySelector('.chatd-bubble--other')) {
+          continue;
+        }
+        // If neither shop nor buyer marker matched and there's no bubble at all, skip system text
+        if (!el.querySelector('.chatd-bubble, [class*="bubble"]')) {
+          continue;
+        }
       }
-      const sender = shop ? 'shop' : 'customer';
+      const sender = shop
+        ? isTikTokBuiltInBotMessage(el)
+          ? 'tiktok_bot'
+          : 'shop'
+        : 'customer';
       const textEl = queryFirst(activeSelectors.messageText, el);
       const text = (textEl ? textEl.textContent : el.textContent || '').trim();
       const mediaEl = queryFirst(activeSelectors.messageMedia, el);
@@ -215,40 +305,99 @@
       });
     }
 
-    // Find last customer message
+    // Find trailing consecutive customer messages (skipping TikTok's built-in chatbot auto-replies)
     let lastCustomerMessage = '';
     let hasMediaOnly = false;
+    let hasTrailingMedia = false;
     let lastSenderIsCustomer = false;
 
-    if (messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      lastSenderIsCustomer = lastMsg.sender === 'customer';
+    let endIdx = messages.length - 1;
+    while (endIdx >= 0 && messages[endIdx].sender === 'tiktok_bot') {
+      endIdx--;
+    }
+
+    if (endIdx >= 0) {
+      const lastRealMsg = messages[endIdx];
+      lastSenderIsCustomer = lastRealMsg.sender === 'customer';
       if (lastSenderIsCustomer) {
-        lastCustomerMessage = lastMsg.text;
-        hasMediaOnly = lastMsg.hasMedia && !lastMsg.text;
+        const trailingTexts = [];
+        let anyMedia = false;
+        for (let i = endIdx; i >= 0; i--) {
+          if (messages[i].sender === 'tiktok_bot') continue;
+          if (messages[i].sender !== 'customer') break;
+          if (messages[i].text) trailingTexts.unshift(messages[i].text);
+          if (messages[i].hasMedia) anyMedia = true;
+        }
+        lastCustomerMessage = trailingTexts.join('\n').trim();
+        hasTrailingMedia = anyMedia;
+        hasMediaOnly = anyMedia && !lastCustomerMessage;
       }
     }
 
-    // Collect product and order context visible on screen
+    // Collect product and order context visible on screen (also fallback to shared product cards in chat)
     const productEls = queryAll(activeSelectors.productContext, document).slice(0, 3);
-    const productContext = productEls
+    let productContext = productEls
       .map((el) => el.innerText.replace(/\s+/g, ' ').trim())
       .filter(Boolean)
       .join('\n---\n')
       .slice(0, 1200);
+    if (!productContext) {
+      const chatProductCards = Array.from(
+        document.querySelectorAll('[data-testid*="product" i], [class*="product-card"]')
+      ).slice(-2);
+      productContext = chatProductCards
+        .map((el) => el.innerText.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n---\n')
+        .slice(0, 800);
+    }
 
-    const orderEls = queryAll(activeSelectors.orderContext, document).slice(0, 2);
-    const orderContext = orderEls
-      .map((el) => el.innerText.replace(/\s+/g, ' ').trim())
-      .filter(Boolean)
-      .join('\n---\n')
-      .slice(0, 1000);
+    const orderListContainer = queryFirst(activeSelectors.orderContext, document);
+    let orderContext = '';
+    if (orderListContainer) {
+      const orderCards = Array.from(orderListContainer.children || []).slice(0, 4);
+      const formattedOrders = [];
+      for (const card of orderCards) {
+        const raw = (card.innerText || '').trim();
+        if (!raw) continue;
+        const lines = raw
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const statusLine =
+          lines.find((l) =>
+            /^(đang chờ lấy hàng|đang chờ vận chuyển|đang trung chuyển|đang giao hàng|đang giao|đã giao hàng|đã giao|đã hoàn thành|đã hủy|chờ xác nhận)/i.test(
+              l
+            )
+          ) || lines[0] || '';
+        const orderIdLine = lines.find((l) => /^#\d{8,}/.test(l)) || '';
+        const dateLine = lines.find((l) => /^\d{2}\/\d{2}\/\d{4}/.test(l)) || '';
+        const productLine =
+          lines.find((l) => l.length > 20 && !/^#/.test(l) && l !== statusLine) || '';
+        formattedOrders.push(
+          [
+            orderIdLine ? `Đơn ${orderIdLine}` : 'Đơn hàng',
+            statusLine ? `Trạng thái: ${statusLine}` : '',
+            dateLine ? `Ngày: ${dateLine}` : '',
+            productLine ? `SP: ${productLine}` : '',
+          ]
+            .filter(Boolean)
+            .join(' | ')
+        );
+      }
+      orderContext =
+        formattedOrders.length > 0
+          ? formattedOrders.join('\n')
+          : orderListContainer.innerText.replace(/\s+/g, ' ').trim().slice(0, 1000);
+    }
 
     // Derive stable conversationId from URL or customerName
     const urlMatch = window.location.href.match(/(?:conversation_id|session_id|chat_id)=([^&]+)/i);
     const conversationId = urlMatch
       ? urlMatch[1]
       : buildConversationId(customerName, headerNameEl?.parentElement);
+
+    const isUnreplied = isActiveConversationUnreplied(customerName);
 
     return {
       conversationId,
@@ -257,9 +406,41 @@
       lastSenderIsCustomer,
       lastCustomerMessage,
       hasMediaOnly,
+      hasTrailingMedia,
+      isUnreplied,
       productContext,
       orderContext,
     };
+  }
+
+  /**
+   * Returns current text inside the chat input box (to avoid overwriting staff drafts).
+   */
+  function getChatInputValue() {
+    const inputEl = queryFirst(activeSelectors.chatInput, document);
+    if (!inputEl) return '';
+    if (inputEl.tagName === 'TEXTAREA' || inputEl.tagName === 'INPUT') {
+      return String(inputEl.value || '');
+    }
+    return String(inputEl.textContent || '');
+  }
+
+  /**
+   * Waits until the active conversation header/thread updates after clicking a conversation row.
+   */
+  async function waitForConversationSwitch(previousCustomerName, timeoutMs = 3500) {
+    const start = Date.now();
+    const prev = (previousCustomerName || '').trim().toLowerCase();
+    while (Date.now() - start < timeoutMs) {
+      await new Promise((r) => setTimeout(r, 200));
+      const headerEl = queryFirst(activeSelectors.activeChatCustomerName, document);
+      const current = (headerEl?.textContent || '').trim().toLowerCase();
+      if (current && current !== prev) {
+        await new Promise((r) => setTimeout(r, 250));
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -341,6 +522,75 @@
     return { ok: false, error: 'Không tìm thấy nút Gửi (sendButton selector).' };
   }
 
+  function isStarElementAlreadyActive(el) {
+    if (!el) return false;
+    const ariaSelected = el.getAttribute('aria-selected');
+    if (ariaSelected === 'true') return true;
+    if (ariaSelected === 'false') return false;
+    if (el.getAttribute('aria-pressed') === 'true') return true;
+    const svg = el.tagName === 'SVG' ? el : el.querySelector('svg');
+    if (svg) {
+      const color = window.getComputedStyle(svg).color || '';
+      const fill = svg.getAttribute('fill') || '';
+      const pathFill = svg.querySelector('path, polygon')?.getAttribute('fill') || '';
+      const combined = `${color} ${fill} ${pathFill}`.toLowerCase();
+      // Yellow/Gold star color indicates already starred
+      if (
+        combined.includes('250, 173') ||
+        combined.includes('255, 193') ||
+        combined.includes('245, 158') ||
+        combined.includes('255, 180') ||
+        combined.includes('#faad') ||
+        combined.includes('#ffb4') ||
+        combined.includes('#f59e') ||
+        combined.includes('gold') ||
+        combined.includes('yellow')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Clicks the Star icon in the chat header to mark important conversations (e.g. size exchange).
+   */
+  function starActiveConversation() {
+    let starBtn = queryFirst(activeSelectors.starButton, document);
+
+    if (!starBtn) {
+      // Fallback: locate star button in [role="topbar"] (typically second-to-last icon button before "...")
+      const topbar = document.querySelector('[role="topbar"]');
+      if (topbar) {
+        const candidates = Array.from(topbar.querySelectorAll('button, [role="button"]')).filter((b) =>
+          Boolean(b.querySelector('svg'))
+        );
+        for (const btn of candidates) {
+          const hint = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.getAttribute('data-testid') || ''} ${btn.innerHTML}`.toLowerCase();
+          if (hint.includes('star') || hint.includes('sao') || hint.includes('polygon')) {
+            starBtn = btn;
+            break;
+          }
+        }
+        // In TikTok Seller Center topbar right icons: [power/close] [assign] [star] [...]
+        if (!starBtn && candidates.length >= 4) {
+          starBtn = candidates[candidates.length - 2];
+        }
+      }
+    }
+
+    if (!starBtn) {
+      return { ok: false, error: 'Không tìm thấy nút Gắn sao trên thanh tiêu đề.' };
+    }
+
+    if (isStarElementAlreadyActive(starBtn)) {
+      return { ok: true, alreadyStarred: true };
+    }
+
+    starBtn.click();
+    return { ok: true, starred: true };
+  }
+
   /**
    * Checks which selectors currently match on the page for debugging.
    */
@@ -370,8 +620,11 @@
     setCustomSelectors,
     getUnreadConversations,
     getActiveConversation,
+    getChatInputValue,
+    waitForConversationSwitch,
     fillChatInput,
     clickSendButton,
+    starActiveConversation,
     diagnoseSelectors,
   };
 })();

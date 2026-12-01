@@ -28,7 +28,7 @@
     ],
     // Active chat header: customer name
     activeChatCustomerName: [
-      '[role="topbar"] .qNRuE3nejtfQLbQs4kzg',
+      '[role="topbar"] > div:first-child',
       '[role="topbar"] span',
       '[data-testid="chat-header-name"]',
       '[class*="chat-header"] [class*="name"]',
@@ -61,11 +61,12 @@
       '[class*="message-text"]',
       '[class*="bubble"]',
     ],
-    // Media (image/video) inside a messageItem
+    // Media (image/video) inside a messageItem (strictly inside bubble so avatars/icons aren't counted)
     messageMedia: [
       '.chatd-bubble-main img[src]:not([class*="avatar"])',
       '.chatd-bubble-main video',
-      'img[src]:not([class*="avatar"])',
+      '[data-testid*="image" i] img[src]',
+      '[class*="bubble"] img[src]:not([class*="avatar"])',
       'video',
     ],
     // Product card context (right sidebar)
@@ -94,6 +95,13 @@
       'button[data-testid="chat.chatroom.send_message_btn"]',
       '[data-testid="send-button"]',
       'button[class*="send" i]',
+    ],
+    // Star / favorite conversation button in chat header (no obfuscated classes)
+    starButton: [
+      'button[data-testid="chat.action.chatroom.topbar.star"]',
+      'button[role="star-btn"]',
+      '[role="topbar-star-icon"] button',
+      '[role="topbar"] button[data-testid*="star" i]',
     ],
   };
 

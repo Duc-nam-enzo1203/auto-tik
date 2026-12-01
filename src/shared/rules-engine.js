@@ -91,8 +91,13 @@ export function matchRule(messageText, rules = []) {
         if (normalized === kw) {
           return { matched: true, rule, reply: rule.reply };
         }
+      } else if (matchType === 'exact_or_contains') {
+        // Only match short greetings/acks so long questions starting with "Shop ơi..." aren't hijacked
+        if (normalized === kw || (normalized.length <= 28 && normalized.includes(kw))) {
+          return { matched: true, rule, reply: rule.reply };
+        }
       } else {
-        // 'contains' or 'exact_or_contains'
+        // 'contains'
         if (normalized.includes(kw)) {
           return { matched: true, rule, reply: rule.reply };
         }

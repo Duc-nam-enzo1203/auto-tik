@@ -1,4 +1,12 @@
-import { GEMINI_MODELS, STORAGE_KEYS } from '../shared/constants.js';
+import {
+  GEMINI_MODELS,
+  STORAGE_KEYS,
+  DEFAULT_RULES,
+  DEFAULT_HANDOFF_KEYWORDS,
+  DEFAULT_SHOP_PROMPT,
+  DEFAULT_SHOP_FAQ,
+} from '../shared/constants.js';
+import { DEFAULT_KB_DOCS } from '../shared/default-kb.js';
 import {
   getSettings,
   saveSettings,
@@ -13,6 +21,9 @@ import {
   resolveHandoff,
   getCustomSelectors,
   saveCustomSelectors,
+  getLearnedExamples,
+  saveLearnedExamples,
+  clearLearnedExamples,
 } from '../shared/storage.js';
 import { parseKnowledgeDocument, searchKnowledgeBase } from '../shared/local-kb.js';
 
@@ -61,6 +72,8 @@ async function loadSettingsUI() {
   const modeRadio = document.querySelector(`input[name="mode"][value="${s.mode}"]`);
   if (modeRadio) modeRadio.checked = true;
   $('autoScanUnread').checked = Boolean(s.autoScanUnread);
+  $('onlyReplyUnreplied').checked = s.onlyReplyUnreplied !== false;
+  $('learnUserStyle').checked = s.learnUserStyle !== false;
 
   // AI & Shop
   $('useLocalKb').checked = s.useLocalKb !== false;
@@ -76,7 +89,14 @@ async function loadSettingsUI() {
       modelSelect.appendChild(opt);
     }
   }
-  modelSelect.value = s.geminiModel || 'gemini-3.8-flash';
+  const targetModel = s.geminiModel || 'gemini-3.8-flash';
+  if (!Array.from(modelSelect.options).some((o) => o.value === targetModel)) {
+    const opt = document.createElement('option');
+    opt.value = targetModel;
+    opt.textContent = targetModel;
+    modelSelect.appendChild(opt);
+  }
+  modelSelect.value = targetModel;
 
   $('shopName').value = s.shopName || '';
   $('shopPrompt').value = s.shopPrompt || '';
@@ -154,12 +174,12 @@ async function renderLogs() {
         log.type === 'auto_reply'
           ? `Đã gửi (${log.source || 'Auto'})`
           : log.type === 'copilot_suggest'
-          ? `Gợi ý Copilot (${log.source || ''})`
-          : log.type === 'handoff'
-          ? 'Chuyển nhân viên'
-          : log.type === 'error'
-          ? 'Lỗi'
-          : 'Bỏ qua';
+            ? `Gợi ý Copilot (${log.source || ''})`
+            : log.type === 'handoff'
+              ? 'Chuyển nhân viên'
+              : log.type === 'error'
+                ? 'Lỗi'
+                : 'Bỏ qua';
 
       return `
       <div class="list-item ${cls}">
@@ -260,6 +280,19 @@ $('autoScanUnread').addEventListener('change', async (e) => {
   await saveSettings({ autoScanUnread: e.target.checked });
 });
 
+$('onlyReplyUnreplied').addEventListener('change', async (e) => {
+  await saveSettings({ onlyReplyUnreplied: e.target.checked });
+});
+
+$('learnUserStyle').addEventListener('change', async (e) => {
+  await saveSettings({ learnUserStyle: e.target.checked });
+});
+
+$('clearLearnedBtn').addEventListener('click', async () => {
+  await clearLearnedExamples();
+  await renderLearnedCount();
+});
+
 $('scanNowBtn').addEventListener('click', async () => {
   const tab = await getActiveTab();
   if (!tab?.id) {
@@ -345,6 +378,18 @@ $('testGeminiBtn').addEventListener('click', async () => {
     payload: { apiKey, model },
   });
   if (res?.ok) {
+    if (Array.isArray(res.availableModels) && res.availableModels.length > 0) {
+      const modelSelect = $('geminiModel');
+      modelSelect.innerHTML = '';
+      for (const m of res.availableModels) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.label || m.id;
+        modelSelect.appendChild(opt);
+      }
+      modelSelect.value = res.model;
+      await saveSettings({ geminiModel: res.model, geminiApiKey: apiKey });
+    }
     $('geminiTestResult').textContent = `✅ Kết nối thành công (${res.model})`;
   } else {
     $('geminiTestResult').textContent = `❌ ${res?.error || 'Lỗi không xác định'}`;
@@ -523,6 +568,20 @@ $('addKbTextBtn').addEventListener('click', async () => {
   await renderKbDocs();
 });
 
+$('resetDefaultKbBtn').addEventListener('click', async () => {
+  await saveKbDocs([...DEFAULT_KB_DOCS]);
+  await saveRules([...DEFAULT_RULES]);
+  await saveSettings({
+    handoffKeywords: [...DEFAULT_HANDOFF_KEYWORDS],
+    shopPrompt: DEFAULT_SHOP_PROMPT,
+    shopFaq: DEFAULT_SHOP_FAQ,
+  });
+  $('kbSaveHint').textContent = '✅ Đã nạp lại tài liệu, Rules & cấu hình Handoff mặc định Dream Tears.';
+  await renderKbDocs();
+  await renderRules();
+  await loadSettingsUI();
+});
+
 $('kbTestBtn').addEventListener('click', async () => {
   const q = $('kbTestQuery').value.trim();
   if (!q) return;
@@ -539,6 +598,47 @@ $('kbTestBtn').addEventListener('click', async () => {
   }
 });
 
+async function renderLearnedCount() {
+  const examples = await getLearnedExamples();
+  const el = $('learnedCount');
+  if (el) el.textContent = String(examples.length);
+  const countEl = $('learnedListCount');
+  if (countEl) countEl.textContent = String(examples.length);
+
+  const listEl = $('learnedExamplesList');
+  if (!listEl) return;
+  if (examples.length === 0) {
+    listEl.className = 'list-box empty-state';
+    listEl.textContent = 'Chưa học mẫu câu nào từ nhân viên.';
+    return;
+  }
+
+  listEl.className = 'list-box';
+  listEl.innerHTML = examples
+    .map(
+      (ex, idx) => `
+    <div class="list-item">
+      <div class="item-top">
+        <span class="item-meta">Mẫu #${idx + 1}</span>
+        <button class="btn btn-secondary btn-sm delete-learned-btn" data-idx="${idx}">Xóa</button>
+      </div>
+      <div class="item-body" style="color:#94a3b8;">Khách: ${escapeHtml(ex.customer)}</div>
+      <div class="item-body" style="margin-top:3px;">Shop: ${escapeHtml(ex.shop)}</div>
+    </div>`
+    )
+    .join('');
+
+  listEl.querySelectorAll('.delete-learned-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.idx);
+      const current = await getLearnedExamples();
+      current.splice(idx, 1);
+      await saveLearnedExamples(current);
+      await renderLearnedCount();
+    });
+  });
+}
+
 // Live updates when storage changes
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
@@ -547,6 +647,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[STORAGE_KEYS.LOGS]) renderLogs();
   if (changes[STORAGE_KEYS.RULES]) renderRules();
   if (changes[STORAGE_KEYS.KB_DOCS]) renderKbDocs();
+  if (changes[STORAGE_KEYS.LEARNED_EXAMPLES]) renderLearnedCount();
 });
 
 // Initial load
@@ -556,4 +657,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   await renderLogs();
   await renderRules();
   await renderKbDocs();
+  await renderLearnedCount();
 })();

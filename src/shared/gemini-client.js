@@ -2,25 +2,160 @@
  * Google Gemini REST API client (v1beta generateContent).
  */
 
+import { summarizeStyleProfile } from './style-learner.js';
+
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const FALLBACK_MODEL = 'gemini-3.8-flash-lite';
+const FALLBACK_MODELS = ['gemini-3.8-flash-lite', 'gemini-3.8-flash'];
+
+/**
+ * Fetches available Gemini models that support generateContent for the given API key.
+ * @param {string} apiKey
+ * @param {typeof fetch} [fetchImpl]
+ * @returns {Promise<Array<{ id: string, label: string }>>}
+ */
+export async function listGeminiModels(apiKey, fetchImpl = fetch) {
+  if (!apiKey || !apiKey.trim()) return [];
+  try {
+    const opts = {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey.trim() },
+    };
+    if (typeof AbortSignal?.timeout === 'function') {
+      opts.signal = AbortSignal.timeout(10000);
+    }
+    const res = await fetchImpl(GEMINI_API_BASE, opts);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const raw = Array.isArray(data?.models) ? data.models : [];
+    const usable = raw
+      .filter(
+        (m) =>
+          typeof m?.name === 'string' &&
+          m.name.includes('gemini') &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          !/embedding|imagen|veo|tts|robotics|computer-use/i.test(m.name)
+      )
+      .map((m) => {
+        const id = m.name.replace(/^models\//, '');
+        return { id, label: m.displayName ? `${m.displayName} (${id})` : id };
+      });
+
+    // Prefer flash models (non-lite first, then lite, then pro), newer versions first
+    usable.sort((a, b) => {
+      const score = (id) => {
+        let s = 0;
+        if (id.includes('flash') && !id.includes('lite')) s += 30;
+        else if (id.includes('flash-lite')) s += 20;
+        else if (id.includes('pro')) s += 10;
+        if (id.includes('latest')) s += 5;
+        return s;
+      };
+      return score(b.id) - score(a.id) || b.id.localeCompare(a.id);
+    });
+    return usable;
+  } catch {
+    return [];
+  }
+}
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function postWithRetry(url, options, { fetchImpl = fetch, sleepImpl = defaultSleep, retries = 2 } = {}) {
+async function postWithRetry(
+  url,
+  options,
+  { fetchImpl = fetch, sleepImpl = defaultSleep, retries = 2, timeoutMs = 15000 } = {}
+) {
   let lastResponse = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    lastResponse = await fetchImpl(url, options);
-    if (lastResponse.ok) return lastResponse;
-    if ((lastResponse.status === 503 || lastResponse.status === 429) && attempt < retries) {
-      await sleepImpl(900 * (attempt + 1));
-      continue;
+    const opts =
+      options.signal || typeof AbortSignal?.timeout !== 'function'
+        ? options
+        : { ...options, signal: AbortSignal.timeout(timeoutMs) };
+    try {
+      lastResponse = await fetchImpl(url, opts);
+      if (lastResponse.ok) return lastResponse;
+      if ((lastResponse.status === 503 || lastResponse.status === 429) && attempt < retries) {
+        await sleepImpl(900 * (attempt + 1));
+        continue;
+      }
+      return lastResponse;
+    } catch (err) {
+      const isTimeout =
+        err?.name === 'TimeoutError' ||
+        err?.name === 'AbortError' ||
+        /timed out|timeout|aborted/i.test(String(err?.message || err || ''));
+      if (attempt < retries) {
+        await sleepImpl(700 * (attempt + 1));
+        continue;
+      }
+      return {
+        ok: false,
+        status: isTimeout ? 408 : 0,
+        isTimeout,
+        text: async () =>
+          isTimeout
+            ? 'Quá thời gian chờ phản hồi từ máy chủ Google Gemini (có thể do mạng chậm hoặc model đang quá tải).'
+            : err?.message || 'Lỗi kết nối mạng tới Gemini API',
+      };
     }
-    return lastResponse;
   }
   return lastResponse;
+}
+
+async function postWithModelFallback(
+  model,
+  requestOpts,
+  { apiKey = '', fetchImpl, sleepImpl, timeoutMs = 15000 }
+) {
+  const candidates = [model, ...FALLBACK_MODELS.filter((m) => m !== model)];
+  let response = null;
+  let usedModel = model;
+  let availableModels = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const url = `${GEMINI_API_BASE}/${encodeURIComponent(candidate)}:generateContent`;
+    response = await postWithRetry(url, requestOpts, {
+      fetchImpl,
+      sleepImpl,
+      retries: i === 0 ? 2 : 1,
+      timeoutMs,
+    });
+    usedModel = candidate;
+    if (response.ok) {
+      return { response, usedModel, availableModels };
+    }
+    if (![408, 503, 429, 404].includes(response.status)) {
+      break;
+    }
+  }
+
+  // If hardcoded model IDs returned 404/503/408, discover real models supported by this API key
+  if (apiKey && [404, 503, 408, 429].includes(response?.status)) {
+    availableModels = await listGeminiModels(apiKey, fetchImpl);
+    for (const m of availableModels) {
+      if (candidates.includes(m.id)) continue;
+      const url = `${GEMINI_API_BASE}/${encodeURIComponent(m.id)}:generateContent`;
+      response = await postWithRetry(url, requestOpts, {
+        fetchImpl,
+        sleepImpl,
+        retries: 0,
+        timeoutMs,
+      });
+      usedModel = m.id;
+      if (response.ok) {
+        return { response, usedModel, availableModels };
+      }
+      if (![408, 503, 429, 404].includes(response.status)) {
+        break;
+      }
+    }
+  }
+
+  return { response, usedModel, availableModels };
 }
 
 const RESPONSE_SCHEMA = {
@@ -53,7 +188,7 @@ const RESPONSE_SCHEMA = {
  * @param {object} settings
  * @returns {string}
  */
-export function buildSystemInstruction(settings) {
+export function buildSystemInstruction(settings, learnedExamples = [], kbChunks = []) {
   const parts = [
     `Tên Shop: ${settings.shopName || 'Shop'}`,
     '',
@@ -65,15 +200,54 @@ export function buildSystemInstruction(settings) {
     parts.push('', '=== THÔNG TIN & FAQ CỦA SHOP ===', settings.shopFaq.trim());
   }
 
+  if (Array.isArray(kbChunks) && kbChunks.length > 0) {
+    parts.push('', '=== TÀI LIỆU KIẾN THỨC CỦA SHOP (PHẢI TUÂN THỦ) ===');
+    for (const chunk of kbChunks.slice(0, 20)) {
+      if (chunk?.title && chunk?.answer) {
+        parts.push(`- ${chunk.title}: ${chunk.answer}`);
+      }
+    }
+  }
+
+  if (Array.isArray(learnedExamples) && learnedExamples.length > 0) {
+    const profile = summarizeStyleProfile(learnedExamples);
+    parts.push('', '=== PHONG CÁCH TRẢ LỜI ĐÃ HỌC TỪ SHOP (BẮT CHƯỚC GIỌNG ĐIỆU NÀY) ===');
+    if (profile) {
+      parts.push(`Đặc trưng giọng điệu của chủ shop: ${profile}.`);
+    }
+    for (const ex of learnedExamples.slice(0, 8)) {
+      parts.push(`Khách: ${ex.customer} -> Shop: ${ex.shop}`);
+    }
+  }
+
   parts.push(
     '',
     '=== QUY TẮC BẮT BUỘC ===',
     '- Luôn trả về JSON đúng schema yêu cầu.',
+    '- TUYỆT ĐỐI tuân thủ chính sách trong Tài liệu & FAQ ở trên, không tự bịa chính sách khác.',
+    '- Khi khách hỏi về thời gian giao hàng / cần giao sớm hơn: kiểm tra phần THÔNG TIN ĐƠN HÀNG HIỂN THỊ:',
+    '  + Nếu trạng thái là "Đang chờ lấy hàng" hoặc "Đang trung chuyển": hướng dẫn khách vào chi tiết đơn hàng xem mục "Dự kiến giao hàng".',
+    '  + Nếu trạng thái là "Đã giao hàng" / "Đã giao": kiểm tra lịch sử chat xem khách đang hỏi đơn trên sàn hay đơn đổi (đổi size/hàng); nếu là đơn đổi thì mặc định trả lời đơn đổi hiện đang vận chuyển.',
+    '- TUYỆT ĐỐI KHÔNG dùng các từ bị TikTok Shop quét vi phạm chính sách trong câu trả lời: "điện thoại", "số điện thoại", "sđt", "địa chỉ", "liên hệ", "shipper", "zalo", "facebook", "chuyển khoản", "số tài khoản", email hay link ngoài. Thay "shipper" bằng "đơn vị vận chuyển", thay "liên hệ" bằng "nhắn lại cho shop tại đây".',
+    '- Nếu khách hỏi xin SĐT, địa chỉ, Zalo hoặc mua ngoài sàn: từ chối lịch sự và hướng dẫn trao đổi/đặt hàng ngay trên TikTok Shop.',
     '- Nếu không chắc chắn về giá, tồn kho cụ thể, hoặc khách yêu cầu khiếu nại/hoàn tiền/gặp nhân viên: đặt shouldHandoff = true.',
     '- Không sử dụng markdown phức tạp (không dùng **bold**, # heading) vì khung chat TikTok hiển thị văn bản thuần.'
   );
 
   return parts.join('\n');
+}
+
+/**
+ * Masks sensitive customer PII (phone numbers, emails, long IDs) before sending to external AI.
+ * @param {string} text
+ * @returns {string}
+ */
+export function maskSensitivePii(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/(?:\+84|0)(?:3|5|7|8|9)\d{8}\b/g, '[SĐT]')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL]')
+    .replace(/\b\d{12}\b/g, '[CCCD]');
 }
 
 /**
@@ -90,18 +264,18 @@ export function buildConversationPrompt({
   const sections = [`Khách hàng: ${customerName}`];
 
   if (productContext && productContext.trim()) {
-    sections.push('', '=== SẢN PHẨM KHÁCH ĐANG HỎI / XEM ===', productContext.trim());
+    sections.push('', '=== SẢN PHẨM KHÁCH ĐANG HỎI / XEM ===', maskSensitivePii(productContext.trim()));
   }
 
   if (orderContext && orderContext.trim()) {
-    sections.push('', '=== THÔNG TIN ĐƠN HÀNG HIỂN THỊ ===', orderContext.trim());
+    sections.push('', '=== THÔNG TIN ĐƠN HÀNG HIỂN THỊ ===', maskSensitivePii(orderContext.trim()));
   }
 
   sections.push('', '=== LỊCH SỬ HỘI THOẠI GẦN ĐÂY ===');
-  const recent = messages.slice(-12);
+  const recent = messages.slice(-20);
   for (const msg of recent) {
     const roleLabel = msg.sender === 'shop' ? 'Shop' : 'Khách';
-    sections.push(`${roleLabel}: ${msg.text || '[Đính kèm ảnh/media]'}`);
+    sections.push(`${roleLabel}: ${maskSensitivePii(msg.text || '[Đính kèm ảnh/media]')}`);
   }
 
   sections.push(
@@ -127,6 +301,8 @@ export async function generateGeminiReply({
   model = 'gemini-3.8-flash',
   settings,
   conversation,
+  learnedExamples = [],
+  kbChunks = [],
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
 }) {
@@ -136,7 +312,7 @@ export async function generateGeminiReply({
 
   const body = {
     systemInstruction: {
-      parts: [{ text: buildSystemInstruction(settings) }],
+      parts: [{ text: buildSystemInstruction(settings, learnedExamples, kbChunks) }],
     },
     contents: [
       {
@@ -146,7 +322,7 @@ export async function generateGeminiReply({
     ],
     generationConfig: {
       temperature: 0.35,
-      maxOutputTokens: 450,
+      maxOutputTokens: 2048,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
     },
@@ -161,14 +337,11 @@ export async function generateGeminiReply({
     body: JSON.stringify(body),
   };
 
-  let url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
-  let response = await postWithRetry(url, requestOpts, { fetchImpl, sleepImpl, retries: 2 });
-
-  // If primary model is overloaded (503), fallback to flash-lite automatically
-  if (!response.ok && response.status === 503 && model !== FALLBACK_MODEL) {
-    const fallbackUrl = `${GEMINI_API_BASE}/${encodeURIComponent(FALLBACK_MODEL)}:generateContent`;
-    response = await postWithRetry(fallbackUrl, requestOpts, { fetchImpl, sleepImpl, retries: 1 });
-  }
+  const { response } = await postWithModelFallback(model, requestOpts, {
+    apiKey: apiKey.trim(),
+    fetchImpl,
+    sleepImpl,
+  });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
@@ -181,9 +354,14 @@ export async function generateGeminiReply({
     throw new Error('Gemini không trả về nội dung (có thể bị bộ lọc an toàn chặn).');
   }
 
+  const cleanedJson = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
   let parsed;
   try {
-    parsed = JSON.parse(rawText);
+    parsed = JSON.parse(cleanedJson);
   } catch {
     throw new Error(`Không parse được JSON từ Gemini: ${rawText.slice(0, 120)}`);
   }
@@ -212,27 +390,32 @@ export async function testGeminiConnection(
     throw new Error('Vui lòng nhập Gemini API Key.');
   }
 
-  const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
-  const response = await postWithRetry(
-    url,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey.trim(),
-      },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: 'Trả lời ngắn: OK' }] }],
-        generationConfig: { maxOutputTokens: 16 },
-      }),
+  const requestOpts = {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey.trim(),
     },
-    { fetchImpl, sleepImpl, retries: 2 }
-  );
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: 'Trả lời ngắn: OK' }] }],
+      generationConfig: { maxOutputTokens: 16 },
+    }),
+  };
+
+  const { response, usedModel, availableModels } = await postWithModelFallback(model, requestOpts, {
+    apiKey: apiKey.trim(),
+    fetchImpl,
+    sleepImpl,
+    timeoutMs: 10000,
+  });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     throw new Error(`Kết nối thất bại (${response.status}): ${errText.slice(0, 200)}`);
   }
 
-  return { ok: true, model };
+  const finalModels =
+    availableModels.length > 0 ? availableModels : await listGeminiModels(apiKey.trim(), fetchImpl);
+
+  return { ok: true, model: usedModel, availableModels: finalModels };
 }

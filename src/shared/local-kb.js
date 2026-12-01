@@ -5,10 +5,11 @@
  */
 
 const VIETNAMESE_STOPWORDS = new Set([
-  'a', 'ạ', 'ơi', 'shop', 'cho', 'hỏi', 'em', 'anh', 'chị', 'bạn', 'mình', 'tôi',
-  'là', 'thì', 'mà', 'có', 'không', 'ko', 'k', 'được', 'dc', 'với', 'của', 'và',
-  'này', 'kia', 'đó', 'nào', 'gì', 'nhé', 'nha', 'vậy', 'thế', 'nên', 'về', 'trong',
-  'ở', 'tại', 'đến', 'từ', 'cái', 'chiếc', 'bộ', 'một', 'những', 'các', 'rồi', 'ạ',
+  'a', 'oi', 'shop', 'cho', 'hoi', 'em', 'anh', 'chi', 'ban', 'minh', 'toi',
+  'la', 'thi', 'ma', 'co', 'khong', 'ko', 'k', 'duoc', 'dc', 'voi', 'cua', 'va',
+  'nay', 'kia', 'do', 'nao', 'gi', 'nhe', 'nha', 'vay', 'the', 'nen', 've', 'trong',
+  'o', 'tai', 'den', 'tu', 'cai', 'chiec', 'bo', 'mot', 'nhung', 'cac', 'roi',
+  'da', 'se', 'dang', 'van', 'rat', 'qua', 'lam', 'luon', 'nua', 'bi', 'duoc', 'khi', 'neu',
 ]);
 
 /**
@@ -169,7 +170,7 @@ export function parseKnowledgeDocument(rawText, fileName = 'Tài liệu') {
  * @param {number} [options.minScore]
  * @returns {{ matched: boolean, score: number, answer?: string, title?: string, docName?: string }}
  */
-export function searchKnowledgeBase(query, chunks = [], { productContext = '', minScore = 0.28 } = {}) {
+export function searchKnowledgeBase(query, chunks = [], { productContext = '', minScore = 0.45 } = {}) {
   if (!query || !Array.isArray(chunks) || chunks.length === 0) {
     return { matched: false, score: 0 };
   }
@@ -185,8 +186,8 @@ export function searchKnowledgeBase(query, chunks = [], { productContext = '', m
 
   for (const chunk of chunks) {
     const titleNorm = stripDiacritics(chunk.title || '');
-    const haystackNorm = stripDiacritics(chunk.keywordsText || chunk.answer || '');
-    const chunkTokens = new Set(tokenize(chunk.keywordsText || chunk.answer || ''));
+    const haystackNorm = stripDiacritics(chunk.keywordsText || chunk.title || '');
+    const chunkTokens = new Set(tokenize(chunk.keywordsText || chunk.title || ''));
     const titleTokens = new Set(tokenize(chunk.title || ''));
 
     if (chunkTokens.size === 0) continue;
@@ -194,15 +195,21 @@ export function searchKnowledgeBase(query, chunks = [], { productContext = '', m
     let hitCount = 0;
     let titleHitCount = 0;
     for (const qt of queryTokens) {
-      if (chunkTokens.has(qt) || haystackNorm.includes(qt)) {
+      if (chunkTokens.has(qt) || (qt.length >= 4 && haystackNorm.includes(qt))) {
         hitCount++;
       }
-      if (titleTokens.has(qt) || titleNorm.includes(qt)) {
+      if (titleTokens.has(qt) || (qt.length >= 4 && titleNorm.includes(qt))) {
         titleHitCount++;
       }
     }
 
     if (hitCount === 0) continue;
+
+    // Require at least 2 matching tokens for multi-word queries unless exact phrase matches
+    const hasExactPhrase = queryNorm.length >= 6 && haystackNorm.includes(queryNorm);
+    if (queryTokens.length >= 3 && hitCount < 2 && !hasExactPhrase) {
+      continue;
+    }
 
     // Base coverage of customer query tokens
     let score = hitCount / queryTokens.length;
@@ -219,18 +226,18 @@ export function searchKnowledgeBase(query, chunks = [], { productContext = '', m
     }
 
     // Exact substring match bonus
-    if (queryNorm.length >= 6 && haystackNorm.includes(queryNorm)) {
+    if (hasExactPhrase) {
       score += 0.35;
     }
 
-    // Product context alignment bonus
-    if (productTokens.size > 0) {
+    // Product context alignment bonus (only when query already has strong match >= 0.45)
+    if (productTokens.size > 0 && score >= 0.45) {
       let prodHits = 0;
       for (const pt of productTokens) {
         if (chunkTokens.has(pt)) prodHits++;
       }
       if (prodHits > 0) {
-        score += Math.min(0.25, prodHits * 0.08);
+        score += Math.min(0.2, prodHits * 0.07);
       }
     }
 

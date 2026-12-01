@@ -11,12 +11,31 @@ import {
   buildSystemInstruction,
   buildConversationPrompt,
   generateGeminiReply,
+  maskSensitivePii,
 } from '../src/shared/gemini-client.js';
 import {
   stripDiacritics,
   parseKnowledgeDocument,
   searchKnowledgeBase,
 } from '../src/shared/local-kb.js';
+import {
+  parseBodyMetrics,
+  detectProductChart,
+  adviseSize,
+} from '../src/shared/size-advisor.js';
+import {
+  extractStylePairs,
+  mergeLearnedExamples,
+  findLearnedReply,
+  summarizeStyleProfile,
+} from '../src/shared/style-learner.js';
+import {
+  detectPolicyViolation,
+  enforceTikTokPolicy,
+  SAFE_POLICY_FALLBACK_REPLY,
+} from '../src/shared/policy-guard.js';
+import { adviseOrderStatus } from '../src/shared/order-advisor.js';
+import { DEFAULT_KB_DOCS } from '../src/shared/default-kb.js';
 import { DEFAULT_RULES, DEFAULT_SETTINGS } from '../src/shared/constants.js';
 
 test('normalizeText trims, lowercases, and collapses spaces', () => {
@@ -26,13 +45,13 @@ test('normalizeText trims, lowercases, and collapses spaces', () => {
 
 test('evaluateHandoff detects sensitive keywords and media-only messages', () => {
   const kwResult = evaluateHandoff({
-    lastMessageText: 'Shop ơi hàng bị rách mình muốn Hoàn Tiền',
+    lastMessageText: 'Shop ơi lừa đảo mình muốn Khiếu Nại',
     hasMediaOnly: false,
     handoffKeywords: DEFAULT_SETTINGS.handoffKeywords,
     handoffOnMediaOnly: true,
   });
   assert.equal(kwResult.shouldHandoff, true);
-  assert.match(kwResult.reason, /hoàn tiền/i);
+  assert.match(kwResult.reason, /lừa đảo|khiếu nại/i);
 
   const mediaResult = evaluateHandoff({
     lastMessageText: '',
@@ -216,7 +235,7 @@ test('generateGeminiReply retries on 503 and falls back to gemini-3.8-flash-lite
       messages: [{ sender: 'customer', text: 'Shop ơi tư vấn giúp em' }],
     },
     fetchImpl: mockFetch,
-    sleepImpl: async () => {},
+    sleepImpl: async () => { },
   });
 
   assert.equal(calledUrls.length, 4); // 3 attempts on primary + 1 on fallback
@@ -263,4 +282,166 @@ Hỏi: Quần jean có co giãn không?
 
   const unrelated = searchKnowledgeBase('thời tiết hôm nay thế nào', allChunks);
   assert.equal(unrelated.matched, false);
+});
+
+test('size-advisor parses height/weight and recommends Dream Tears sizes from images', () => {
+  assert.deepEqual(parseBodyMetrics('Mình cao 1m72 nặng 65kg'), { heightCm: 172, weightKg: 65 });
+  assert.deepEqual(parseBodyMetrics('1m7 55 cân'), { heightCm: 170, weightKg: 55 });
+  assert.deepEqual(parseBodyMetrics('m78 68kg nên mặc size gì'), { heightCm: 178, weightKg: 68 });
+
+  assert.equal(detectProductChart('Áo hoodie mặc size nào?').id, 'hoodie');
+  assert.equal(detectProductChart('Mình 65kg mặc vừa ko?', 'Quần Dài Cargo Dream Tears').id, 'cargo');
+
+  const tshirtRes = adviseSize('Mình 1m71 65kg mặc áo T-Shirt size nào?');
+  assert.equal(tshirtRes.matched, true);
+  assert.match(tshirtRes.reply, /size M/i);
+
+  const hoodieRes = adviseSize('75kg 1m75 mặc vừa không?', 'Áo Hoodie Dream Tears');
+  assert.equal(hoodieRes.matched, true);
+  assert.match(hoodieRes.reply, /size XL/i);
+
+  const chartOnlyRes = adviseSize('Cho mình xem bảng size quần short gió');
+  assert.equal(chartOnlyRes.matched, true);
+  assert.match(chartOnlyRes.reply, /50 - 59kg/);
+
+  // Exchange requests should NOT be intercepted by size-advisor
+  const exchangeRes = adviseSize('Mình muốn đổi size áo vì mặc hơi chật');
+  assert.equal(exchangeRes.matched, false);
+});
+
+test('Dream Tears DEFAULT_RULES and DEFAULT_KB_DOCS match documents.md scenarios', () => {
+  const koc = matchRule('Shop ơi mình là KOC muốn xin mẫu review ạ', DEFAULT_RULES);
+  assert.equal(koc.matched, true);
+  assert.match(koc.reply, /duyệt KOC/);
+
+  const cancel = matchRule('Cho mình hủy đơn hàng vừa đặt với', DEFAULT_RULES);
+  assert.equal(cancel.matched, true);
+  assert.match(cancel.reply, /từ chối nhận/);
+
+  const refund = matchRule('Mình muốn hoàn hàng hoàn tiền', DEFAULT_RULES);
+  assert.equal(refund.matched, true);
+  assert.match(refund.reply, /Đổi ý/);
+
+  const noTag = matchRule('Áo mình cắt tag mất rồi có đổi được không?', DEFAULT_RULES);
+  assert.equal(noTag.matched, true);
+  assert.match(noTag.reply, /không thể hỗ trợ đổi hàng/);
+
+  const allDefaultChunks = DEFAULT_KB_DOCS.flatMap((d) =>
+    d.chunks.map((c) => ({ ...c, docName: d.name }))
+  );
+  const kbResult = searchKnowledgeBase('minh muon doi dia chi nhan hang sau khi dat', allDefaultChunks);
+  assert.equal(kbResult.matched, true);
+  assert.match(kbResult.answer, /không thể hỗ trợ thay đổi thông tin/i);
+
+  const thanks = matchRule('Thanks shop nha', DEFAULT_RULES);
+  assert.equal(thanks.matched, true);
+  assert.match(thanks.reply, /ĐÁNH GIÁ 5⭐ ĐỂ NHẬN VOUCHER 10K/);
+
+  // Regression: "4 hôm rồi" must NOT falsely match exchange-no-tag in Local KB
+  const shortDelayKb = searchKnowledgeBase('4 hôm rồi', allDefaultChunks, {
+    productContext: 'Quần Dài Kaki Nam Đen Dream Tears',
+    minScore: 0.45,
+  });
+  assert.equal(shortDelayKb.matched, false);
+
+  // Regression: "hàng thì chưa tới" should match urge-shipping, NOT change-before-receive
+  const urge = matchRule('4 hôm rồi\nhàng thì chưa tới', DEFAULT_RULES);
+  assert.equal(urge.matched, true);
+  assert.equal(urge.rule.id, 'rule-urge-shipping');
+});
+
+test('style-learner extracts, deduplicates, and matches learned staff replies', () => {
+  const msgs = [
+    { sender: 'customer', text: 'Áo này giặt máy có bị xù lông không shop?' },
+    { sender: 'shop', text: 'Dạ mình lộn trái áo khi giặt máy để giữ form đẹp nhất nha!' },
+    { sender: 'customer', text: 'Ok thanks shop' },
+  ];
+  const pairs = extractStylePairs(msgs);
+  assert.equal(pairs.length, 1);
+  assert.match(pairs[0].shop, /lộn trái áo/);
+
+  const merged = mergeLearnedExamples([], pairs);
+  const mergedDup = mergeLearnedExamples(merged, pairs);
+  assert.equal(mergedDup.length, 1);
+
+  const found = findLearnedReply('Áo này giặt máy có bị xù không?', mergedDup, 0.65);
+  assert.equal(found.matched, true);
+  assert.match(found.answer, /lộn trái áo/);
+
+  const profile = summarizeStyleProfile([{ customer: 'Đặt trên live?', shop: 'vậy không mất ship nha' }]);
+  assert.match(profile, /ngắn gọn/i);
+  assert.match(profile, /nha/);
+});
+
+test('maskSensitivePii redacts Vietnamese phone numbers, emails, and CCCD', () => {
+  const masked = maskSensitivePii('Gửi về 0912345678 hoặc test@gmail.com, CCCD 001234567890');
+  assert.equal(masked, 'Gửi về [SĐT] hoặc [EMAIL], CCCD [CCCD]');
+});
+
+test('policy-guard blocks phone numbers, physical addresses, and off-platform contacts', () => {
+  assert.equal(detectPolicyViolation('Gọi 0912.345.678 nhé').safe, false);
+  assert.equal(detectPolicyViolation('Nhắn Zalo giúp shop nha').safe, false);
+  assert.equal(detectPolicyViolation('Địa chỉ: 123 Nguyễn Trãi, Quận 1').safe, false);
+  assert.equal(detectPolicyViolation('Dạ áo size M mặc vừa đẹp ạ!').safe, true);
+
+  const phoneSanitized = enforceTikTokPolicy('Shop hỗ trợ qua 0987 654 321 ạ');
+  assert.doesNotMatch(phoneSanitized.replyText, /0987/);
+
+  const flaggedWordsSanitized = enforceTikTokPolicy(
+    'Dạ vâng ạ, mình chú ý điện thoại để shipper liên hệ giao hàng cho mình nhé.'
+  );
+  assert.equal(flaggedWordsSanitized.allowed, false);
+  assert.equal(flaggedWordsSanitized.replyText, SAFE_POLICY_FALLBACK_REPLY);
+  assert.doesNotMatch(flaggedWordsSanitized.replyText, /điện thoại|shipper|liên hệ|địa chỉ/i);
+
+  const zaloBlocked = enforceTikTokPolicy('Bạn nhắn qua Zalo 0912345678 nhé');
+  assert.equal(zaloBlocked.allowed, false);
+  assert.equal(zaloBlocked.replyText, SAFE_POLICY_FALLBACK_REPLY);
+
+  const askPhoneRule = matchRule('Shop cho xin sđt hoặc địa chỉ shop với ạ', DEFAULT_RULES);
+  assert.equal(askPhoneRule.matched, true);
+  assert.equal(askPhoneRule.rule.id, 'rule-no-offplatform');
+});
+
+test('order-advisor checks Đang trung chuyển / Đang chờ lấy hàng vs Đã giao hàng (đơn đổi vs đơn sàn)', () => {
+  const inTransit = adviseOrderStatus({
+    lastCustomerMessage: 'Tôi cần nó sớm hơn',
+    orderContext: 'Đơn #587435554260682340 | Trạng thái: Đang trung chuyển | Ngày: 28/11/2026 13:36:03',
+    messages: [{ sender: 'customer', text: 'Tôi cần nó sớm hơn' }],
+  });
+  assert.equal(inTransit.matched, true);
+  assert.match(inTransit.reply, /Dự kiến giao hàng/);
+
+  const deliveredExchange = adviseOrderStatus({
+    lastCustomerMessage: 'Tôi cần nó sớm hơn',
+    orderContext: 'Đơn #587417760817973246 | Trạng thái: Đã giao hàng',
+    messages: [
+      { sender: 'shop', text: 'Dạ, shop đã hỗ trợ đổi size thành công cho mình rồi ạ...' },
+      { sender: 'customer', text: 'Tôi cần nó sớm hơn' },
+    ],
+  });
+  assert.equal(deliveredExchange.matched, true);
+  assert.match(deliveredExchange.reply, /đơn đổi size.*đang vận chuyển/i);
+
+  const deliveredRegular = adviseOrderStatus({
+    lastCustomerMessage: 'Sao chưa nhận được hàng vậy shop?',
+    orderContext: 'Đơn #587417760817973246 | Trạng thái: Đã giao hàng',
+    messages: [{ sender: 'customer', text: 'Sao chưa nhận được hàng vậy shop?' }],
+  });
+  assert.equal(deliveredRegular.matched, true);
+  assert.match(deliveredRegular.reply, /đã giao hàng rồi/i);
+
+  const sysWithKb = buildSystemInstruction(DEFAULT_SETTINGS, [], DEFAULT_KB_DOCS[0].chunks);
+  assert.match(sysWithKb, /TÀI LIỆU KIẾN THỨC CỦA SHOP/);
+  assert.match(sysWithKb, /KOC/);
+
+  const feeRule = matchRule('Shop ơi đổi size có mất phí ship không ạ?', DEFAULT_RULES);
+  assert.equal(feeRule.matched, true);
+  assert.equal(feeRule.rule.id, 'rule-exchange-size-fee');
+  assert.match(feeRule.reply, /thu phí ship/i);
+
+  const defectRule = matchRule('Shop gửi nhầm mẫu rồi, mình muốn đổi về đúng mẫu ạ', DEFAULT_RULES);
+  assert.equal(defectRule.matched, true);
+  assert.equal(defectRule.rule.id, 'rule-defect-wrong-item');
+  assert.match(defectRule.reply, /KHÔNG mất phí đổi/);
 });

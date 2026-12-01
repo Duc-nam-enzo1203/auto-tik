@@ -14,6 +14,8 @@
     enabled: false,
     mode: 'copilot',
     autoScanUnread: true,
+    onlyReplyUnreplied: true,
+    learnUserStyle: true,
     scanIntervalMs: 4000,
     minDelayMs: 1800,
     maxDelayMs: 3800,
@@ -22,6 +24,7 @@
   let isProcessing = false;
   let scanTimer = null;
   let toastTimer = null;
+  let lastLearnedSignature = '';
   const sessionSkippedUnread = new Set();
 
   function sleep(ms) {
@@ -111,9 +114,26 @@
     }
   }
 
-  async function processActiveThread() {
+  async function processActiveThread(force = false) {
     const conv = domAdapter.getActiveConversation();
-    if (!conv || !conv.lastSenderIsCustomer) {
+    if (!conv) return false;
+
+    // Auto-learn staff reply style from open conversations
+    if (settings.learnUserStyle !== false && conv.messages.length >= 2) {
+      const sig = `${conv.conversationId}:${conv.messages.length}`;
+      if (sig !== lastLearnedSignature) {
+        lastLearnedSignature = sig;
+        chrome.runtime
+          .sendMessage({ type: 'LEARN_STYLE', payload: { messages: conv.messages } })
+          .catch(() => { });
+      }
+    }
+
+    if (!conv.lastSenderIsCustomer) {
+      return false;
+    }
+
+    if (!force && settings.onlyReplyUnreplied !== false && !conv.isUnreplied) {
       return false;
     }
 
@@ -125,6 +145,9 @@
         messages: conv.messages,
         lastCustomerMessage: conv.lastCustomerMessage,
         hasMediaOnly: conv.hasMediaOnly,
+        hasTrailingMedia: conv.hasTrailingMedia,
+        isUnreplied: conv.isUnreplied,
+        force,
         productContext: conv.productContext,
         orderContext: conv.orderContext,
       },
@@ -151,8 +174,17 @@
         showToast(`⏳ Đang soạn trả lời ${conv.customerName} (${res.source})...`);
         await sleep(delay);
 
-        // Re-check enabled state after delay
+        // Re-check enabled state & active conversation after delay (prevents sending to wrong customer)
         if (!settings.enabled) return false;
+        const currentConv = domAdapter.getActiveConversation();
+        if (!currentConv || currentConv.conversationId !== conv.conversationId) {
+          showToast(`⏭️ Đã chuyển sang hội thoại khác, hủy gửi nhầm cho ${conv.customerName}.`);
+          return false;
+        }
+        if (domAdapter.getChatInputValue().trim().length > 0) {
+          showToast(`⏭️ Ô chat đang có nội dung nháp, không ghi đè.`);
+          return false;
+        }
 
         const fillRes = domAdapter.fillChatInput(res.replyText);
         if (!fillRes.ok) {
@@ -165,12 +197,49 @@
           showToast(`❌ ${sendRes.error}`, true);
           return false;
         }
-        showToast(`✅ Đã tự động trả lời ${conv.customerName} (${res.source})`);
+
+        // Confirm send success so service worker marks processed & logs
+        await chrome.runtime
+          .sendMessage({
+            type: 'CONFIRM_REPLY_SENT',
+            payload: {
+              conversationId: res.conversationId,
+              messageHash: res.messageHash,
+              logEntry: res.logEntry,
+            },
+          })
+          .catch(() => { });
+
+        let starNote = '';
+        if (res.shouldStar) {
+          await sleep(300);
+          const starRes = domAdapter.starActiveConversation();
+          if (starRes.ok) {
+            starNote = starRes.alreadyStarred ? ' (đã có sao)' : ' ⭐ Đã gắn sao';
+          }
+        }
+        showToast(`✅ Đã tự động trả lời ${conv.customerName} (${res.source})${starNote}`);
         return true;
       } else {
-        // Copilot mode: fill input and let staff review & send
+        // Copilot mode: don't overwrite if staff is already typing
+        if (domAdapter.getChatInputValue().trim().length > 0) {
+          return false;
+        }
         const fillRes = domAdapter.fillChatInput(res.replyText);
         if (fillRes.ok) {
+          await chrome.runtime
+            .sendMessage({
+              type: 'CONFIRM_REPLY_SENT',
+              payload: {
+                conversationId: res.conversationId,
+                messageHash: res.messageHash,
+                logEntry: res.logEntry,
+              },
+            })
+            .catch(() => { });
+          if (res.shouldStar) {
+            domAdapter.starActiveConversation();
+          }
           showToast(`💡 Copilot đã điền gợi ý (${res.source}) cho ${conv.customerName}. Hãy kiểm tra và bấm Gửi!`);
         } else {
           showToast(`❌ ${fillRes.error}`, true);
@@ -182,12 +251,32 @@
     return false;
   }
 
-  async function scanCycle() {
-    if (!settings.enabled || isProcessing) return;
+  async function scanCycle(force = false) {
+    if (isProcessing) return;
+    if (!settings.enabled) {
+      // Passive style learning even when AutoTik auto-reply is turned OFF
+      if (settings.learnUserStyle !== false) {
+        try {
+          const conv = domAdapter.getActiveConversation();
+          if (conv && conv.messages.length >= 2) {
+            const sig = `${conv.conversationId}:${conv.messages.length}`;
+            if (sig !== lastLearnedSignature) {
+              lastLearnedSignature = sig;
+              chrome.runtime
+                .sendMessage({ type: 'LEARN_STYLE', payload: { messages: conv.messages } })
+                .catch(() => { });
+            }
+          }
+        } catch (err) {
+          if (isContextInvalidatedError(err)) handleInvalidatedContext();
+        }
+      }
+      return;
+    }
     isProcessing = true;
 
     try {
-      const handledActive = await processActiveThread();
+      const handledActive = await processActiveThread(force);
       if (handledActive) {
         return;
       }
@@ -196,14 +285,21 @@
         const unreadList = domAdapter.getUnreadConversations();
         const nextUnread = unreadList.find((u) => !sessionSkippedUnread.has(u.conversationId));
         if (nextUnread && nextUnread.element) {
+          const prevName = domAdapter.getActiveConversation()?.customerName || '';
           nextUnread.element.click();
-          await sleep(1300);
+          await domAdapter.waitForConversationSwitch(prevName, 3500);
           await processActiveThread();
         }
       }
     } catch (err) {
+      const msg = String(err?.message || err || '');
       if (isContextInvalidatedError(err)) {
         handleInvalidatedContext();
+      } else if (
+        msg.includes('message channel closed') ||
+        msg.includes('Receiving end does not exist')
+      ) {
+        console.debug('[AutoTik] Transient MV3 message channel closed, will retry next cycle.');
       } else {
         console.warn('[AutoTik] scanCycle error:', err);
       }
@@ -217,7 +313,7 @@
       clearInterval(scanTimer);
       scanTimer = null;
     }
-    if (settings.enabled) {
+    if (settings.enabled || settings.learnUserStyle !== false) {
       const interval = Math.max(2000, Number(settings.scanIntervalMs) || 4000);
       scanTimer = setInterval(scanCycle, interval);
     }
@@ -260,7 +356,7 @@
           }
           if (msg?.type === 'SCAN_NOW') {
             sessionSkippedUnread.clear();
-            scanCycle().then(() => sendResponse({ ok: true }));
+            scanCycle(true).then(() => sendResponse({ ok: true }));
             return true;
           }
         } catch (err) {
