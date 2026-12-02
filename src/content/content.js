@@ -285,10 +285,12 @@
         const unreadList = domAdapter.getUnreadConversations();
         const nextUnread = unreadList.find((u) => !sessionSkippedUnread.has(u.conversationId));
         if (nextUnread && nextUnread.element) {
-          const prevName = domAdapter.getActiveConversation()?.customerName || '';
+          const prevSnap = domAdapter.getConversationSnapshot();
           nextUnread.element.click();
-          await domAdapter.waitForConversationSwitch(prevName, 3500);
-          await processActiveThread();
+          const switched = await domAdapter.waitForConversationSwitch(prevSnap, 4500);
+          if (switched) {
+            await processActiveThread();
+          }
         }
       }
     } catch (err) {

@@ -123,7 +123,11 @@
     for (const el of candidates) {
       if (el.children.length > 0) continue;
       const txt = (el.textContent || '').trim();
-      if (txt !== 'Chưa trả lời' && txt !== 'Unreplied') continue;
+      const isUnrepliedLabel =
+        txt === 'Chưa trả lời' ||
+        txt === 'Unreplied' ||
+        /^(?:hết hạn sau|expires in)\b/i.test(txt);
+      if (!isUnrepliedLabel) continue;
 
       // Walk up to find the clickable conversation row
       let row = el.parentElement;
@@ -144,7 +148,15 @@
       const lines = (row.innerText || '')
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => l && l !== 'Chưa trả lời' && l !== 'Unreplied' && !/^\d{1,2}:\d{2}$/.test(l) && !/^\d+$/.test(l));
+        .filter(
+          (l) =>
+            l &&
+            l !== 'Chưa trả lời' &&
+            l !== 'Unreplied' &&
+            !/^(?:hết hạn sau|expires in)\b/i.test(l) &&
+            !/^\d{1,2}:\d{2}$/.test(l) &&
+            !/^\d+$/.test(l)
+        );
 
       const customerName = lines[0] || 'Khách hàng';
       const conversationId = buildConversationId(customerName, row);
@@ -192,12 +204,17 @@
       });
     }
 
-    if (unread.length > 0) {
-      return unread;
+    // Also include rows with "Chưa trả lời" or "Hết hạn sau ..." (even without red unread dot)
+    const seenIds = new Set(unread.map((u) => u.conversationId));
+    const byText = findUnrepliedConversationsByText();
+    for (const item of byText) {
+      if (!seenIds.has(item.conversationId)) {
+        seenIds.add(item.conversationId);
+        unread.push(item);
+      }
     }
 
-    // Fallback: locate conversation rows containing the "Chưa trả lời" badge
-    return findUnrepliedConversationsByText();
+    return unread;
   }
 
   /**
@@ -233,7 +250,7 @@
       if (rowText.includes('đã đóng') || rowText.includes('đã trả lời') || rowText.includes('closed') || rowText.includes('replied')) {
         return false;
       }
-      if (rowText.includes('chưa trả lời') || rowText.includes('unreplied')) {
+      if (rowText.includes('chưa trả lời') || rowText.includes('unreplied') || rowText.includes('hết hạn sau') || rowText.includes('expires in')) {
         return true;
       }
       const badgeEl = queryFirst(activeSelectors.unreadBadge, activeRow);
@@ -426,19 +443,62 @@
   }
 
   /**
-   * Waits until the active conversation header/thread updates after clicking a conversation row.
+   * Captures a lightweight snapshot of the currently rendered customer, messages, and order panel.
    */
-  async function waitForConversationSwitch(previousCustomerName, timeoutMs = 3500) {
+  function getConversationSnapshot() {
+    const headerEl = queryFirst(activeSelectors.activeChatCustomerName, document);
+    const customerName = (headerEl?.textContent || '').trim().toLowerCase();
+    const msgEls = queryAll(activeSelectors.messageItem, document);
+    const lastMsgText = msgEls.length > 0 ? (msgEls[msgEls.length - 1].textContent || '').trim().slice(0, 80) : '';
+    const messagesSignature = `${msgEls.length}:${lastMsgText}`;
+    const orderEl = queryFirst(activeSelectors.orderContext, document);
+    const orderSignature = orderEl ? (orderEl.innerText || '').trim().slice(0, 120) : '';
+    return { customerName, messagesSignature, orderSignature };
+  }
+
+  /**
+   * Waits until the active conversation header, messages, AND order panel finish updating
+   * after clicking a conversation row (prevents reading stale context from the previous customer).
+   */
+  async function waitForConversationSwitch(prevSnapshotOrName, timeoutMs = 4500) {
+    const prev =
+      typeof prevSnapshotOrName === 'string'
+        ? { customerName: prevSnapshotOrName.trim().toLowerCase(), messagesSignature: '', orderSignature: '' }
+        : prevSnapshotOrName || { customerName: '', messagesSignature: '', orderSignature: '' };
+
     const start = Date.now();
-    const prev = (previousCustomerName || '').trim().toLowerCase();
+    let headerChanged = false;
+    let lastMsgSig = '';
+    let stableCount = 0;
+
     while (Date.now() - start < timeoutMs) {
-      await new Promise((r) => setTimeout(r, 200));
-      const headerEl = queryFirst(activeSelectors.activeChatCustomerName, document);
-      const current = (headerEl?.textContent || '').trim().toLowerCase();
-      if (current && current !== prev) {
-        await new Promise((r) => setTimeout(r, 250));
-        return true;
+      await new Promise((r) => setTimeout(r, 220));
+      const snap = getConversationSnapshot();
+      if (!snap.customerName || snap.customerName === prev.customerName) {
+        continue;
       }
+      headerChanged = true;
+
+      const messagesUpdated = !prev.messagesSignature || snap.messagesSignature !== prev.messagesSignature;
+      const ordersUpdated = !prev.orderSignature || snap.orderSignature !== prev.orderSignature;
+
+      if (messagesUpdated && ordersUpdated) {
+        if (snap.messagesSignature === lastMsgSig) {
+          stableCount++;
+        } else {
+          lastMsgSig = snap.messagesSignature;
+          stableCount = 0;
+        }
+        if (stableCount >= 1) {
+          return true;
+        }
+      }
+    }
+
+    // Only proceed if header actually changed and messages updated
+    if (headerChanged) {
+      const finalSnap = getConversationSnapshot();
+      return finalSnap.messagesSignature !== prev.messagesSignature;
     }
     return false;
   }
@@ -620,6 +680,7 @@
     setCustomSelectors,
     getUnreadConversations,
     getActiveConversation,
+    getConversationSnapshot,
     getChatInputValue,
     waitForConversationSwitch,
     fillChatInput,

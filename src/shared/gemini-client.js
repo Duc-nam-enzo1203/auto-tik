@@ -211,12 +211,9 @@ export function buildSystemInstruction(settings, learnedExamples = [], kbChunks 
 
   if (Array.isArray(learnedExamples) && learnedExamples.length > 0) {
     const profile = summarizeStyleProfile(learnedExamples);
-    parts.push('', '=== PHONG CÁCH TRẢ LỜI ĐÃ HỌC TỪ SHOP (BẮT CHƯỚC GIỌNG ĐIỆU NÀY) ===');
     if (profile) {
+      parts.push('', '=== PHONG CÁCH TRẢ LỜI ĐÃ HỌC TỪ SHOP (BẮT CHƯỚC GIỌNG ĐIỆU NÀY) ===');
       parts.push(`Đặc trưng giọng điệu của chủ shop: ${profile}.`);
-    }
-    for (const ex of learnedExamples.slice(0, 8)) {
-      parts.push(`Khách: ${ex.customer} -> Shop: ${ex.shop}`);
     }
   }
 
@@ -224,6 +221,7 @@ export function buildSystemInstruction(settings, learnedExamples = [], kbChunks 
     '',
     '=== QUY TẮC BẮT BUỘC ===',
     '- Luôn trả về JSON đúng schema yêu cầu.',
+    '- CHỈ phân tích và trả lời dựa trên lịch sử hội thoại, sản phẩm và đơn hàng CỦA KHÁCH HÀNG HIỆN TẠI, tuyệt đối không suy đoán hay trộn lẫn thông tin từ khách khác.',
     '- TUYỆT ĐỐI tuân thủ chính sách trong Tài liệu & FAQ ở trên, không tự bịa chính sách khác.',
     '- Khi khách hỏi về thời gian giao hàng / cần giao sớm hơn: kiểm tra phần THÔNG TIN ĐƠN HÀNG HIỂN THỊ:',
     '  + Nếu trạng thái là "Đang chờ lấy hàng" hoặc "Đang trung chuyển": hướng dẫn khách vào chi tiết đơn hàng xem mục "Dự kiến giao hàng".',
