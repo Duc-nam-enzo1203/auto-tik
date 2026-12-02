@@ -24,6 +24,7 @@ import {
   getLearnedExamples,
   saveLearnedExamples,
   clearLearnedExamples,
+  getCopilotStats,
 } from '../shared/storage.js';
 import { parseKnowledgeDocument, searchKnowledgeBase } from '../shared/local-kb.js';
 
@@ -639,6 +640,26 @@ async function renderLearnedCount() {
   });
 }
 
+async function renderCopilotStats() {
+  const el = $('copilotStatsHint');
+  if (!el) return;
+  const stats = await getCopilotStats();
+  const total = stats.accepted + stats.edited;
+  if (total === 0 && !stats.reasked) {
+    el.textContent = '';
+    return;
+  }
+  const parts = [];
+  if (total > 0) {
+    const rate = Math.round((stats.accepted / total) * 100);
+    parts.push(`Copilot: ${stats.accepted} giữ nguyên / ${stats.edited} sửa (${rate}%)`);
+  }
+  if (stats.reasked > 0) {
+    parts.push(`Khách hỏi lại: ${stats.reasked}`);
+  }
+  el.textContent = parts.join(' | ');
+}
+
 // Live updates when storage changes
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
@@ -648,6 +669,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[STORAGE_KEYS.RULES]) renderRules();
   if (changes[STORAGE_KEYS.KB_DOCS]) renderKbDocs();
   if (changes[STORAGE_KEYS.LEARNED_EXAMPLES]) renderLearnedCount();
+  if (changes[STORAGE_KEYS.COPILOT_STATS]) renderCopilotStats();
 });
 
 // Initial load
@@ -658,4 +680,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   await renderRules();
   await renderKbDocs();
   await renderLearnedCount();
+  await renderCopilotStats();
 })();

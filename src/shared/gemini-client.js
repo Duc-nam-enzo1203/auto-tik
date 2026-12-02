@@ -222,7 +222,8 @@ export function buildSystemInstruction(settings, learnedExamples = [], kbChunks 
     '=== QUY TẮC BẮT BUỘC ===',
     '- Luôn trả về JSON đúng schema yêu cầu.',
     '- CHỈ phân tích và trả lời dựa trên lịch sử hội thoại, sản phẩm và đơn hàng CỦA KHÁCH HÀNG HIỆN TẠI, tuyệt đối không suy đoán hay trộn lẫn thông tin từ khách khác.',
-    '- TUYỆT ĐỐI tuân thủ chính sách trong Tài liệu & FAQ ở trên, không tự bịa chính sách khác.',
+    '- TUYỆT ĐỐI tuân thủ chính sách trong Tài liệu & FAQ ở trên; chỉ trả lời dựa trên dữ liệu đã cung cấp, không tự bịa chính sách hay giá khuyến mãi.',
+    '- Nếu có hình ảnh khách hàng gửi kèm, hãy quan sát kỹ ảnh (ví dụ: kiểm tra sản phẩm còn tem mác hay không, vị trí rách/lỗi, hoặc ảnh kênh KOC) để trả lời chính xác.',
     '- Khi khách hỏi về thời gian giao hàng / cần giao sớm hơn: kiểm tra phần THÔNG TIN ĐƠN HÀNG HIỂN THỊ:',
     '  + Nếu trạng thái là "Đang chờ lấy hàng" hoặc "Đang trung chuyển": hướng dẫn khách vào chi tiết đơn hàng xem mục "Dự kiến giao hàng".',
     '  + Nếu trạng thái là "Đã giao hàng" / "Đã giao": kiểm tra lịch sử chat xem khách đang hỏi đơn trên sàn hay đơn đổi (đổi size/hàng); nếu là đơn đổi thì mặc định trả lời đơn đổi hiện đang vận chuyển.',
@@ -245,7 +246,9 @@ export function maskSensitivePii(text) {
   return text
     .replace(/(?:\+84|0)(?:3|5|7|8|9)\d{8}\b/g, '[SĐT]')
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL]')
-    .replace(/\b\d{12}\b/g, '[CCCD]');
+    .replace(/\b\d{12}\b/g, '[CCCD]')
+    .replace(/(?:địa chỉ\s*[:\-]\s*[^\n]+)/gi, 'Địa chỉ: [ĐÃ ẨN]')
+    .replace(/\b(?:số\s+\d+[a-zA-Z0-9\/]*\s+(?:đường|phố|ngõ|hẻm)[^,\n]*|(?:phường|p\.|xã|quận|q\.|huyện|thị xã)\s+[A-ZÀ-Ỹa-zà-ỹ0-9\s]+)/gi, '[ĐỊA CHỈ]');
 }
 
 /**
@@ -259,7 +262,7 @@ export function buildConversationPrompt({
   productContext = '',
   orderContext = '',
 }) {
-  const sections = [`Khách hàng: ${customerName}`];
+  const sections = [`Khách hàng: ${customerName === 'Khách hàng' ? 'Khách hàng' : 'Khách'}`];
 
   if (productContext && productContext.trim()) {
     sections.push('', '=== SẢN PHẨM KHÁCH ĐANG HỎI / XEM ===', maskSensitivePii(productContext.trim()));
@@ -282,6 +285,40 @@ export function buildConversationPrompt({
   );
 
   return sections.join('\n');
+}
+
+function uint8ToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Fetches an image URL and converts it into a Gemini inlineData part (max 2MB, 5s timeout).
+ * Returns null gracefully on CORS/network failures.
+ */
+export async function fetchImageAsInlineData(url, fetchImpl = fetch) {
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const opts = typeof AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(5000) } : {};
+    const res = await fetchImpl(url, opts);
+    if (!res.ok) return null;
+    const contentType = (res.headers?.get?.('content-type') || 'image/jpeg').split(';')[0].trim();
+    if (!contentType.startsWith('image/')) return null;
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength === 0 || buf.byteLength > 2 * 1024 * 1024) return null;
+    return {
+      inlineData: {
+        mimeType: contentType,
+        data: uint8ToBase64(new Uint8Array(buf)),
+      },
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -308,6 +345,17 @@ export async function generateGeminiReply({
     throw new Error('Chưa cấu hình Gemini API Key.');
   }
 
+  const userParts = [{ text: buildConversationPrompt(conversation) }];
+  const imageUrls = Array.isArray(conversation?.imageUrls) ? conversation.imageUrls.slice(-2) : [];
+  if (imageUrls.length > 0 && typeof btoa === 'function') {
+    const imageParts = await Promise.all(
+      imageUrls.map((u) => fetchImageAsInlineData(u, fetchImpl))
+    );
+    for (const part of imageParts) {
+      if (part) userParts.push(part);
+    }
+  }
+
   const body = {
     systemInstruction: {
       parts: [{ text: buildSystemInstruction(settings, learnedExamples, kbChunks) }],
@@ -315,7 +363,7 @@ export async function generateGeminiReply({
     contents: [
       {
         role: 'user',
-        parts: [{ text: buildConversationPrompt(conversation) }],
+        parts: userParts,
       },
     ],
     generationConfig: {

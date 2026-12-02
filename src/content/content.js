@@ -25,6 +25,7 @@
   let scanTimer = null;
   let toastTimer = null;
   let lastLearnedSignature = '';
+  let pendingCopilotDraft = null;
   const sessionSkippedUnread = new Set();
 
   function sleep(ms) {
@@ -146,6 +147,7 @@
         lastCustomerMessage: conv.lastCustomerMessage,
         hasMediaOnly: conv.hasMediaOnly,
         hasTrailingMedia: conv.hasTrailingMedia,
+        imageUrls: conv.imageUrls || [],
         isUnreplied: conv.isUnreplied,
         force,
         productContext: conv.productContext,
@@ -227,6 +229,11 @@
         }
         const fillRes = domAdapter.fillChatInput(res.replyText);
         if (fillRes.ok) {
+          pendingCopilotDraft = {
+            conversationId: conv.conversationId,
+            customerText: conv.lastCustomerMessage,
+            suggestedText: res.replyText.trim(),
+          };
           await chrome.runtime
             .sendMessage({
               type: 'CONFIRM_REPLY_SENT',
@@ -291,6 +298,9 @@
           if (switched) {
             await processActiveThread();
           }
+        } else {
+          // If current list has no pending items, check "Chưa trả lời" / "Chưa đọc" menu tabs
+          domAdapter.switchToPendingMenuTabIfNeeded();
         }
       }
     } catch (err) {
@@ -333,6 +343,28 @@
 
       renderFloatingWidget();
       restartScanner();
+
+      // Track Copilot accept vs edit feedback when staff sends a message manually
+      document.addEventListener(
+        'click',
+        (ev) => {
+          if (!pendingCopilotDraft) return;
+          const sendBtn = ev.target?.closest?.('button[data-testid="chat.chatroom.send_message_btn"], [data-testid="send-button"], button[class*="send" i]');
+          if (!sendBtn) return;
+          const currentDraft = domAdapter.getChatInputValue().trim();
+          if (!currentDraft) return;
+          const draft = pendingCopilotDraft;
+          pendingCopilotDraft = null;
+          const kind = currentDraft === draft.suggestedText ? 'accepted' : 'edited';
+          chrome.runtime
+            .sendMessage({
+              type: 'COPILOT_FEEDBACK',
+              payload: { kind, customerText: draft.customerText, editedText: currentDraft },
+            })
+            .catch(() => {});
+        },
+        true
+      );
 
       chrome.storage.onChanged.addListener((changes, area) => {
         try {

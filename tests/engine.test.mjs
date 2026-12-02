@@ -373,9 +373,63 @@ test('style-learner extracts, deduplicates, and matches learned staff replies', 
   assert.match(profile, /nha/);
 });
 
-test('maskSensitivePii redacts Vietnamese phone numbers, emails, and CCCD', () => {
-  const masked = maskSensitivePii('Gửi về 0912345678 hoặc test@gmail.com, CCCD 001234567890');
-  assert.equal(masked, 'Gửi về [SĐT] hoặc [EMAIL], CCCD [CCCD]');
+test('maskSensitivePii redacts Vietnamese phone numbers, emails, CCCD, and addresses', () => {
+  const masked = maskSensitivePii('Gửi về 0912345678 hoặc test@gmail.com, CCCD 001234567890, Phường Bến Nghé, Quận 1');
+  assert.match(masked, /\[SĐT\]/);
+  assert.match(masked, /\[EMAIL\]/);
+  assert.match(masked, /\[CCCD\]/);
+  assert.match(masked, /\[ĐỊA CHỈ\]/);
+});
+
+test('generateGeminiReply attaches inlineData for customer imageUrls (Gemini Vision)', async () => {
+  let capturedParts = [];
+  const mockFetch = async (url, init) => {
+    if (url === 'https://example.com/tag.jpg') {
+      return {
+        ok: true,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      };
+    }
+    capturedParts = JSON.parse(init.body).contents[0].parts;
+    return {
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    shouldHandoff: false,
+                    handoffReason: '',
+                    confidence: 'high',
+                    reply: 'Dạ shop thấy sản phẩm còn nguyên tem mác ạ, bạn muốn đổi sang size gì?',
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    };
+  };
+
+  const res = await generateGeminiReply({
+    apiKey: 'AIzaTestKey123',
+    model: 'gemini-3.8-flash',
+    settings: DEFAULT_SETTINGS,
+    conversation: {
+      customerName: 'Khách',
+      messages: [{ sender: 'customer', text: 'Đây ạ' }],
+      imageUrls: ['https://example.com/tag.jpg'],
+    },
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(capturedParts.length, 2);
+  assert.equal(capturedParts[1].inlineData.mimeType, 'image/jpeg');
+  assert.match(res.reply, /nguyên tem mác/);
 });
 
 test('policy-guard blocks phone numbers, physical addresses, and off-platform contacts', () => {
@@ -393,6 +447,17 @@ test('policy-guard blocks phone numbers, physical addresses, and off-platform co
   assert.equal(flaggedWordsSanitized.allowed, false);
   assert.equal(flaggedWordsSanitized.replyText, SAFE_POLICY_FALLBACK_REPLY);
   assert.doesNotMatch(flaggedWordsSanitized.replyText, /điện thoại|shipper|liên hệ|địa chỉ/i);
+
+  // Unicode boundary check specifically for "liên hệ"
+  assert.equal(detectPolicyViolation('Bạn liên hệ lại shop nha').safe, false);
+  const lienHeSanitized = enforceTikTokPolicy('Bạn liên hệ lại shop để được hỗ trợ nha');
+  assert.equal(lienHeSanitized.allowed, true);
+  assert.equal(lienHeSanitized.replyText, 'Bạn nhắn lại shop để được hỗ trợ nha');
+  assert.doesNotMatch(lienHeSanitized.replyText, /liên hệ/i);
+
+  // Long message containing "cảm ơn" should not trigger short rule-thanks
+  const longThanks = matchRule('Cảm ơn shop đã tư vấn nhưng cho mình hỏi áo này giặt máy được không ạ?', DEFAULT_RULES);
+  assert.equal(longThanks.matched, false);
 
   const zaloBlocked = enforceTikTokPolicy('Bạn nhắn qua Zalo 0912345678 nhé');
   assert.equal(zaloBlocked.allowed, false);

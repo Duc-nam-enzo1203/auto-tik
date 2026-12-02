@@ -148,8 +148,12 @@ export function detectProductChart(messageText, productContext = '') {
 function isSizeQuestion(text) {
   const norm = stripDiacritics(text);
   if (!norm) return false;
-  // Exclude exchange/return requests (handled by documents.md rules)
-  if (/\b(doi size|doi sz|doi sang size|doi thanh size|doi cho|doi hang|tra hang|hoan hang|tem mac)\b/.test(norm)) {
+  // Exclude exchange/return or fit-complaint requests (handled by documents.md rules)
+  if (
+    /\b(doi size|doi sz|doi sang size|doi thanh size|doi cho|doi hang|tra hang|hoan hang|tem mac|mac rong|mac chat|ho tro)\b/.test(
+      norm
+    )
+  ) {
     return false;
   }
   const { heightCm, weightKg } = parseBodyMetrics(text);

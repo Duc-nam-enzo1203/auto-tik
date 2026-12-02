@@ -92,8 +92,8 @@ export function matchRule(messageText, rules = []) {
           return { matched: true, rule, reply: rule.reply };
         }
       } else if (matchType === 'exact_or_contains') {
-        // Only match short greetings/acks so long questions starting with "Shop ơi..." aren't hijacked
-        if (normalized === kw || (normalized.length <= 28 && normalized.includes(kw))) {
+        // Only match short greetings/thanks so long questions aren't hijacked
+        if (normalized === kw || (normalized.length <= 25 && normalized.includes(kw))) {
           return { matched: true, rule, reply: rule.reply };
         }
       } else {

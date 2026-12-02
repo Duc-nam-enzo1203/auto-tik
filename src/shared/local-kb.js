@@ -12,14 +12,29 @@ const VIETNAMESE_STOPWORDS = new Set([
   'da', 'se', 'dang', 'van', 'rat', 'qua', 'lam', 'luon', 'nua', 'bi', 'duoc', 'khi', 'neu',
 ]);
 
+const ABBREVIATION_MAP = {
+  sz: 'size',
+  ko: 'khong',
+  kh: 'khong',
+  dc: 'duoc',
+  hn: 'ha noi',
+  hcm: 'ho chi minh',
+  sg: 'sai gon',
+  sp: 'san pham',
+  nv: 'nhan vien',
+  tv: 'tu van',
+  tl: 'tra loi',
+  dr: 'dung roi',
+};
+
 /**
- * Removes Vietnamese diacritics and normalizes text for matching.
+ * Removes Vietnamese diacritics, expands common chat abbreviations, and normalizes text for matching.
  * @param {string} str
  * @returns {string}
  */
 export function stripDiacritics(str) {
   if (!str || typeof str !== 'string') return '';
-  return str
+  const cleaned = str
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
@@ -28,6 +43,12 @@ export function stripDiacritics(str) {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .map((w) => ABBREVIATION_MAP[w] || w)
+    .join(' ');
 }
 
 /**

@@ -4,12 +4,12 @@
  * emails, external links, social handles (Zalo/FB/Telegram), or off-platform payment info.
  */
 
-const PHONE_REGEX = /(?:\+?84|0)(?:[\s.\-_]*\d){8,10}\b/g;
+const PHONE_REGEX = /(?:\+?84|0)(?:[\s.\-_]*\d){8,10}(?![\p{L}\p{N}])/gu;
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi;
-const URL_REGEX = /(?:https?:\/\/|www\.|[a-z0-9-]+\.(?:com|vn|net|org|me|shop|store)\b)[^\s]*/gi;
-const OFF_PLATFORM_REGEX = /\b(zalo|zl|facebook|fb|messenger|mess|telegram|tele|instagram|ig|whatsapp|viber|số tài khoản|stk|chuyển khoản ngoài)\b/i;
-const FLAGGED_POLICY_WORDS_REGEX = /(?:số\s+)?điện\s*thoại|\bsđt\b|\bsdt\b|\bshipper\b|\bliên\s*hệ\b|địa\s*chỉ/i;
-const ADDRESS_REGEX = /(?:địa chỉ(?:\s*(?:shop|cửa hàng|kho))?\s*[:\-]|số\s+\d+[a-zA-Z0-9\/]*\s+(?:đường|phố|ngõ|hẻm)|(?:phường|p\.|xã|quận|q\.|huyện|tp\.|thành phố)\s+[A-ZÀ-Ỹa-zà-ỹ0-9]+)/i;
+const URL_REGEX = /(?:https?:\/\/|www\.|(?<![\p{L}\p{N}])[a-z0-9-]+\.(?:com|vn|net|org|me|shop|store)(?![\p{L}\p{N}]))[^\s]*/giu;
+const OFF_PLATFORM_REGEX = /(?<![\p{L}\p{N}])(zalo|zl|facebook|fb|messenger|mess|telegram|tele|instagram|ig|whatsapp|viber|số tài khoản|stk|chuyển khoản ngoài)(?![\p{L}\p{N}])/iu;
+const FLAGGED_POLICY_WORDS_REGEX = /(?<![\p{L}\p{N}])((?:số\s+)?điện\s*thoại|sđt|sdt|shipper|liên\s*hệ|địa\s*chỉ)(?![\p{L}\p{N}])/iu;
+const ADDRESS_REGEX = /(?:địa chỉ(?:\s*(?:shop|cửa hàng|kho))?\s*[:\-]|(?<![\p{L}\p{N}])số\s+\d+[a-zA-Z0-9\/]*\s+(?:đường|phố|ngõ|hẻm)|(?<![\p{L}\p{N}])(?:phường|p\.|xã|quận|q\.|huyện|tp\.|thành phố)\s+[A-ZÀ-Ỹa-zà-ỹ0-9]+)/iu;
 
 export const SAFE_POLICY_FALLBACK_REPLY =
   'Dạ theo quy định của TikTok Shop, shop chỉ hỗ trợ trao đổi và đặt hàng trực tiếp qua khung chat trên sàn ạ. Bạn cần hỗ trợ gì cứ nhắn lại cho shop tại đây nhé ạ!';
@@ -58,8 +58,8 @@ export function enforceTikTokPolicy(replyText) {
 
   // Replace safe-to-paraphrase words first ("shipper" -> "đơn vị vận chuyển", "liên hệ" -> "nhắn lại")
   let cleaned = raw
-    .replace(/\bshipper\b/gi, 'đơn vị vận chuyển')
-    .replace(/\bliên\s*hệ\b/gi, 'nhắn lại')
+    .replace(/(?<![\p{L}\p{N}])shipper(?![\p{L}\p{N}])/giu, 'đơn vị vận chuyển')
+    .replace(/(?<![\p{L}\p{N}])liên\s*hệ(?:\s+lại)?(?![\p{L}\p{N}])/giu, 'nhắn lại')
     .replace(PHONE_REGEX, '')
     .replace(EMAIL_REGEX, '')
     .replace(URL_REGEX, '')

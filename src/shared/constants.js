@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   PROCESSED_HASHES: 'autotik_processed_hashes',
   CUSTOM_SELECTORS: 'autotik_custom_selectors',
   LEARNED_EXAMPLES: 'autotik_learned_examples',
+  COPILOT_STATS: 'autotik_copilot_stats',
 };
 
 export const GEMINI_MODELS = [
@@ -274,10 +275,10 @@ export const DEFAULT_RULES = [
   },
   {
     id: 'rule-thanks',
-    name: 'Khách cảm ơn / Xác nhận kết thúc',
+    name: 'Khách cảm ơn',
     enabled: true,
-    matchType: 'contains',
-    keywords: ['cảm ơn', 'cam on', 'thanks', 'thank', 'tks', 'tk shop', 'dạ shop', 'da shop', 'vâng shop', 'ok shop', 'oke shop'],
+    matchType: 'exact_or_contains',
+    keywords: ['cảm ơn', 'cam on', 'thanks', 'thank', 'tks', 'tk shop'],
     reply: 'Dạ, nếu mình hài lòng với hỗ trợ của shop, ĐỪNG QUÊN ĐÁNH GIÁ 5⭐ ĐỂ NHẬN VOUCHER 10K nhé! ❤️ Cảm ơn mình đã ủng hộ shop!',
     priority: 60,
   },

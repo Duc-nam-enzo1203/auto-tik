@@ -105,14 +105,23 @@
     return false;
   }
 
-  function buildConversationId(customerName, el) {
+  function shortTextHash(str) {
+    let h = 5381;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    }
+    return (h >>> 0).toString(16);
+  }
+
+  function buildConversationId(customerName, el, seedText = '') {
     const dataId =
       el?.getAttribute('data-conversation-id') ||
       el?.getAttribute('data-id') ||
       el?.getAttribute('data-session-id');
     if (dataId) return dataId;
     const clean = (customerName || 'unknown').trim().toLowerCase().replace(/\s+/g, '_');
-    return `conv_${clean}`;
+    return seedText ? `conv_${clean}_${shortTextHash(seedText)}` : `conv_${clean}`;
   }
 
   function findUnrepliedConversationsByText() {
@@ -262,6 +271,14 @@
       }
     }
 
+    // If user is inside "Chưa đọc" tab and row is not closed, treat as active unreplied even after read-dot clears
+    const unreadMenuSelected = Boolean(
+      document.querySelector('[data-uid="menu.item_chat-v2-menu-UNREAD"][class*="selected"]')
+    );
+    if (unreadMenuSelected && queryFirst(activeSelectors.chatInput, document)) {
+      return true;
+    }
+
     // If chat input is missing (e.g. closed chat), cannot reply
     const hasInput = Boolean(queryFirst(activeSelectors.chatInput, document));
     if (!hasInput) return false;
@@ -312,6 +329,8 @@
       const text = (textEl ? textEl.textContent : el.textContent || '').trim();
       const mediaEl = queryFirst(activeSelectors.messageMedia, el);
       const hasMedia = Boolean(mediaEl);
+      const mediaUrl =
+        mediaEl && mediaEl.tagName === 'IMG' ? mediaEl.currentSrc || mediaEl.src || '' : '';
 
       if (!text && !hasMedia) continue;
 
@@ -319,6 +338,7 @@
         sender,
         text,
         hasMedia,
+        mediaUrl,
       });
     }
 
@@ -408,13 +428,19 @@
           : orderListContainer.innerText.replace(/\s+/g, ' ').trim().slice(0, 1000);
     }
 
-    // Derive stable conversationId from URL or customerName
+    // Derive stable conversationId from URL, DOM attribute, or customerName + first message seed
     const urlMatch = window.location.href.match(/(?:conversation_id|session_id|chat_id)=([^&]+)/i);
+    const seedText = messages[0]?.text || '';
     const conversationId = urlMatch
       ? urlMatch[1]
-      : buildConversationId(customerName, headerNameEl?.parentElement);
+      : buildConversationId(customerName, headerNameEl?.parentElement, seedText);
 
     const isUnreplied = isActiveConversationUnreplied(customerName);
+
+    const imageUrls = messages
+      .filter((m) => m.sender === 'customer' && m.mediaUrl)
+      .slice(-2)
+      .map((m) => m.mediaUrl);
 
     return {
       conversationId,
@@ -424,6 +450,7 @@
       lastCustomerMessage,
       hasMediaOnly,
       hasTrailingMedia,
+      imageUrls,
       isUnreplied,
       productContext,
       orderContext,
@@ -676,9 +703,35 @@
     return report;
   }
 
+  /**
+   * When the current list has 0 unread items, checks if "Chưa trả lời" or "Chưa đọc"
+   * sidebar menu item has a non-zero count and switches to it.
+   */
+  function switchToPendingMenuTabIfNeeded() {
+    const menuUids = [
+      'menu.item_chat-v2-menu-UNREPLIED',
+      'menu.item_chat-v2-menu-UNREAD',
+    ];
+    for (const uid of menuUids) {
+      const item = document.querySelector(`[data-uid="${uid}"]`);
+      if (!item) continue;
+      const isSelected = String(item.className || '').includes('selected');
+      if (isSelected) continue;
+      const suffixEl = item.querySelector('[class*="suffix"]');
+      const rawCount = (suffixEl?.textContent || '').trim();
+      const count = rawCount.includes('99') ? 99 : parseInt(rawCount, 10);
+      if (!Number.isNaN(count) && count > 0) {
+        item.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
   ns.domAdapter = {
     setCustomSelectors,
     getUnreadConversations,
+    switchToPendingMenuTabIfNeeded,
     getActiveConversation,
     getConversationSnapshot,
     getChatInputValue,

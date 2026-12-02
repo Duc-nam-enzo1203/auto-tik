@@ -198,3 +198,19 @@ export async function saveLearnedExamples(examples) {
 export async function clearLearnedExamples() {
   await chrome.storage.local.set({ [STORAGE_KEYS.LEARNED_EXAMPLES]: [] });
 }
+
+export async function getCopilotStats() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.COPILOT_STATS);
+  return data[STORAGE_KEYS.COPILOT_STATS] && typeof data[STORAGE_KEYS.COPILOT_STATS] === 'object'
+    ? { accepted: 0, edited: 0, reasked: 0, ...data[STORAGE_KEYS.COPILOT_STATS] }
+    : { accepted: 0, edited: 0, reasked: 0 };
+}
+
+export async function recordCopilotFeedback(kind) {
+  const stats = await getCopilotStats();
+  if (kind === 'accepted') stats.accepted += 1;
+  else if (kind === 'edited') stats.edited += 1;
+  else if (kind === 'reasked') stats.reasked += 1;
+  await chrome.storage.local.set({ [STORAGE_KEYS.COPILOT_STATS]: stats });
+  return stats;
+}
