@@ -127,7 +127,12 @@
   function findUnrepliedConversationsByText() {
     const results = [];
     const seenRows = new Set();
-    const candidates = document.querySelectorAll('span, div');
+    // Scope search to conversation list items first if available, avoiding full-document span/div scan
+    const cardContainers = queryAll(activeSelectors.conversationItem, document);
+    const candidates =
+      cardContainers.length > 0
+        ? cardContainers.flatMap((c) => Array.from(c.querySelectorAll('span, div')))
+        : document.querySelectorAll('span, div');
 
     for (const el of candidates) {
       if (el.children.length > 0) continue;
@@ -437,7 +442,9 @@
 
     const isUnreplied = isActiveConversationUnreplied(customerName);
 
+    // Only attach images from the last 4 messages so old photos aren't re-fetched on every turn
     const imageUrls = messages
+      .slice(-4)
       .filter((m) => m.sender === 'customer' && m.mediaUrl)
       .slice(-2)
       .map((m) => m.mediaUrl);
@@ -499,7 +506,7 @@
     let stableCount = 0;
 
     while (Date.now() - start < timeoutMs) {
-      await new Promise((r) => setTimeout(r, 220));
+      await new Promise((r) => setTimeout(r, 180));
       const snap = getConversationSnapshot();
       if (!snap.customerName || snap.customerName === prev.customerName) {
         continue;
@@ -509,14 +516,15 @@
       const messagesUpdated = !prev.messagesSignature || snap.messagesSignature !== prev.messagesSignature;
       const ordersUpdated = !prev.orderSignature || snap.orderSignature !== prev.orderSignature;
 
-      if (messagesUpdated && ordersUpdated) {
+      if (messagesUpdated) {
         if (snap.messagesSignature === lastMsgSig) {
           stableCount++;
         } else {
           lastMsgSig = snap.messagesSignature;
           stableCount = 0;
         }
-        if (stableCount >= 1) {
+        // Return immediately once orders updated OR messages stayed stable for 2 ticks (~360ms)
+        if ((ordersUpdated && stableCount >= 1) || stableCount >= 2) {
           return true;
         }
       }

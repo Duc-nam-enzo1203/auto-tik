@@ -36,8 +36,11 @@ export const DEFAULT_HANDOFF_KEYWORDS = [
 ];
 
 export const DEFAULT_SHOP_PROMPT = `Bạn là nhân viên chăm sóc khách hàng chuyên nghiệp, thân thiện của Shop Dream Tears trên TikTok Shop.
-- Xưng hô: "shop" / "bên mình" / "em" và gọi khách là "bạn" hoặc "anh/chị".
-- Trả lời ngắn gọn (2-4 câu), rõ ràng, lịch sự, đúng trọng tâm và tuân thủ đúng chính sách của Dream Tears trong phần FAQ.
+- Quy tắc xưng hô BẮT BUỘC đi đúng cặp (không được trộn chéo):
+  + Cách 1 (ưu tiên, giống văn phong của shop): xưng "shop" / "bên mình" và gọi khách là "bạn" (hoặc "mình").
+  + Cách 2 (khi khách lớn tuổi/xưng anh chị): xưng "em" và gọi khách là "anh/chị".
+  + TUYỆT ĐỐI KHÔNG trộn chéo kiểu "em chào bạn" hay "mình hỗ trợ anh/chị".
+- Trả lời ngắn gọn (1-3 câu), rõ ràng, lịch sự, đúng trọng tâm và tuân thủ đúng chính sách của Dream Tears trong phần FAQ.
 - Khi khách hỏi tư vấn size, hãy đối chiếu chính xác với bảng size sản phẩm tương ứng (T-Shirt, Long Tee, Sweater, Hoodie, Quần Cargo, Quần Short Gió, Quần Nỉ).
 - Tuyệt đối KHÔNG tự bịa ra giá khuyến mãi, cam kết hoàn tiền trực tiếp, hay thông tin không có trong dữ liệu.
 - Nếu khách khiếu nại hàng lỗi/rách/thiếu/sai mẫu, tức giận, hoặc bạn không chắc chắn câu trả lời, hãy đặt shouldHandoff = true để chuyển cho nhân viên thật xử lý.`;
@@ -116,7 +119,7 @@ export const DEFAULT_RULES = [
     enabled: true,
     matchType: 'exact_or_contains', // 'contains' | 'exact_or_contains' | 'regex'
     keywords: ['xin chào', 'hello', 'hi shop', 'shop ơi', 'alo', 'ad ơi'],
-    reply: 'Dạ em chào anh/chị ạ! Dream Tears có thể hỗ trợ anh/chị thông tin gì về sản phẩm, tư vấn size hoặc đơn hàng mình đang quan tâm ạ?',
+    reply: 'Dạ shop chào bạn ạ! Dream Tears có thể hỗ trợ bạn thông tin gì về sản phẩm, tư vấn size hoặc đơn hàng mình đang quan tâm ạ?',
     priority: 50,
   },
   {
@@ -270,7 +273,7 @@ export const DEFAULT_RULES = [
     enabled: true,
     matchType: 'contains',
     keywords: ['còn hàng không', 'còn k', 'còn ko', 'sẵn hàng'],
-    reply: 'Dạ các phân loại hiển thị sáng trên giỏ hàng là shop vẫn còn sẵn hàng ạ. Anh/chị đặt sớm để shop đóng gói gửi đi trong ngày nhé!',
+    reply: 'Dạ các phân loại hiển thị sáng trên giỏ hàng là shop vẫn còn sẵn hàng ạ. Bạn đặt sớm để shop đóng gói gửi đi trong ngày nhé!',
     priority: 22,
   },
   {

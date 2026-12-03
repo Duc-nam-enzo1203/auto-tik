@@ -234,7 +234,7 @@ export function adviseSize(messageText, productContext = '') {
     return {
       matched: true,
       chartName: chart.name,
-      reply: `Dạ bảng size ${chart.name} bên Dream Tears gồm: ${summary}. Anh/chị cho shop xin chiều cao và cân nặng để shop tư vấn chuẩn size nhất cho mình nhé ạ!`,
+      reply: `Dạ bảng size ${chart.name} bên Dream Tears gồm: ${summary}. Bạn cho shop xin chiều cao và cân nặng để shop tư vấn chuẩn size nhất cho mình nhé ạ!`,
     };
   }
 
@@ -262,6 +262,6 @@ export function adviseSize(messageText, productContext = '') {
   return {
     matched: true,
     chartName: 'Hỏi chiều cao cân nặng',
-    reply: 'Dạ anh/chị cho shop xin chiều cao, cân nặng và mẫu sản phẩm mình đang quan tâm (Áo T-Shirt, Long Tee, Sweater, Hoodie hay Quần) để shop tư vấn chuẩn size nhất cho mình nhé ạ!',
+    reply: 'Dạ bạn cho shop xin chiều cao, cân nặng và mẫu sản phẩm mình đang quan tâm (Áo T-Shirt, Long Tee, Sweater, Hoodie hay Quần) để shop tư vấn chuẩn size nhất cho mình nhé ạ!',
   };
 }

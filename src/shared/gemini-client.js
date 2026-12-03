@@ -303,7 +303,7 @@ function uint8ToBase64(bytes) {
 export async function fetchImageAsInlineData(url, fetchImpl = fetch) {
   if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
   try {
-    const opts = typeof AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(5000) } : {};
+    const opts = typeof AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(2000) } : {};
     const res = await fetchImpl(url, opts);
     if (!res.ok) return null;
     const contentType = (res.headers?.get?.('content-type') || 'image/jpeg').split(';')[0].trim();

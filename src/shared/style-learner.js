@@ -97,7 +97,11 @@ export function summarizeStyleProfile(examples = []) {
 
   const hints = [];
   if (avgLen <= 70) hints.push('Trả lời cực kỳ ngắn gọn, tự nhiên như nhân viên đang chat (1-2 câu ngắn, đi thẳng vào vấn đề, không dài dòng văn vở)');
-  if (usesBan || usesMinh) hints.push(`Xưng hô tự nhiên (${[usesBan ? '"bạn"' : '', usesMinh ? '"mình"' : ''].filter(Boolean).join(' / ')})`);
+  if (usesBan || usesMinh) {
+    hints.push(
+      `Xưng hô đúng cặp nhất quán ("shop" - ${[usesBan ? '"bạn"' : '', usesMinh ? '"mình"' : ''].filter(Boolean).join('/')}; tuyệt đối không trộn chéo kiểu "em chào bạn")`
+    );
+  }
   if (usesNha) hints.push('Có thể dùng trợ từ thân thiện cuối câu như "nha", "nhé", "ạ"');
   return hints.join('; ');
 }
