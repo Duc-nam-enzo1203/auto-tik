@@ -10,11 +10,36 @@ import { adviseSize } from './size-advisor.js';
 import { adviseOrderStatus } from './order-advisor.js';
 import { enforceTikTokPolicy } from './policy-guard.js';
 
+export function getConversationHistoryState(messages = []) {
+  if (!Array.isArray(messages)) {
+    return {
+      alreadyConfirmedExchange: false,
+      alreadyReceivedTagPhoto: false,
+      alreadyAskedForTagPhoto: false,
+    };
+  }
+  const prior = messages.slice(0, -1);
+  return {
+    alreadyConfirmedExchange: prior.some(
+      (m) => m.sender === 'shop' && /(đổi size thành công|ghi nhận thông tin đơn đổi|đã ghi nhận đổi sang size)/i.test(m.text || '')
+    ),
+    alreadyReceivedTagPhoto: prior.some(
+      (m) =>
+        (m.sender === 'shop' && /đã nhận được ảnh/i.test(m.text || '')) ||
+        (m.sender === 'customer' && Boolean(m.hasMedia))
+    ),
+    alreadyAskedForTagPhoto: prior.some(
+      (m) => m.sender === 'shop' && /(tem mác|nguyên tem)/i.test(m.text || '')
+    ),
+  };
+}
+
 export function evaluateExchangeFollowup(
   messages = [],
   lastCustomerMessage = '',
   hasMediaOnly = false,
-  hasTrailingMedia = false
+  hasTrailingMedia = false,
+  productContext = ''
 ) {
   if (!Array.isArray(messages) || messages.length < 2) return null;
 
@@ -23,6 +48,23 @@ export function evaluateExchangeFollowup(
     return null;
   }
 
+  const historyState = getConversationHistoryState(messages);
+  const sizeMatch = normMsg.match(/(?<![\p{L}\p{N}])(?:size|sz)?\s*(s|m|l|xl|2xl|xxl)(?![\p{L}\p{N}])/iu);
+  const mentionsTargetSize = Boolean(sizeMatch);
+  const isPureSizeAck = /^(?:dạ|vâng|ok|đổi(?:\s*sang)?)?\s*(?:size|sz)?\s*(s|m|l|xl|2xl|xxl)(?:\s*(?:ạ|nha|nhé|nhá))*[.!?]*$/iu.test(
+    normMsg
+  );
+
+  // If exchange was ALREADY confirmed earlier and customer just repeats/confirms size (e.g. "Sz s ạ")
+  if (historyState.alreadyConfirmedExchange && isPureSizeAck && sizeMatch) {
+    const chosenSize = sizeMatch[1].toUpperCase();
+    return {
+      source: 'Policy: Nhắc lại xác nhận đổi size',
+      replyText: `Dạ vâng, shop đã ghi nhận đổi sang size ${chosenSize} cho mình rồi ạ! Mình vui lòng đợi đơn vị vận chuyển giao đổi nhận sản phẩm mới giúp shop nhé ạ.`,
+    };
+  }
+
+  // Only inspect the most recent 4 messages before the current customer turn
   const startIdx = Math.max(0, messages.length - 5);
   let lastAskPhotoIdx = -1;
   let askedWhichSize = false;
@@ -46,7 +88,6 @@ export function evaluateExchangeFollowup(
 
   const isShortAck = /^(đây|đây ạ|đây shop|gửi shop|em gửi|mình gửi|ảnh đây|ok|dạ|vâng)\b/i.test(normMsg);
   const isShortPhotoMessage = hasMediaOnly || (hasTrailingMedia && normMsg.length <= 35);
-  const mentionsTargetSize = /\b(?:size\s*)?(s|m|l|xl|2xl|xxl)\b/i.test(normMsg);
 
   if (askedWhichSize && mentionsTargetSize) {
     return {
@@ -56,7 +97,19 @@ export function evaluateExchangeFollowup(
     };
   }
 
-  if (lastAskPhotoIdx >= 0 && isShortPhotoMessage) {
+  // Customer answered "E muốn đổi sz bé e cao 1m65 nặng 62kg" without specifying S/M/L/XL letter
+  if (askedWhichSize && !mentionsTargetSize && /(sz bé|size bé|nhỏ hơn|to hơn|lớn hơn|\d{2,3}\s*kg|1m\d{1,2})/i.test(normMsg)) {
+    const sizeHint = adviseSize(lastCustomerMessage, productContext);
+    const suggested = sizeHint.matched ? sizeHint.reply : '';
+    return {
+      source: 'Policy: Gợi ý size cần đổi',
+      replyText: suggested
+        ? `${suggested} Bạn xác nhận giúp shop muốn đổi sang đúng size nào (S, M, L hay XL) để shop chốt hỗ trợ đổi cho mình luôn nhé ạ!`
+        : 'Dạ bạn nhắn giúp shop chính xác tên size bạn muốn đổi (S, M, L hay XL) để shop chốt hỗ trợ đổi size cho mình luôn nhé ạ!',
+    };
+  }
+
+  if (lastAskPhotoIdx >= 0 && !historyState.alreadyReceivedTagPhoto && isShortPhotoMessage) {
     if (mentionsTargetSize) {
       return {
         source: 'Policy: Xác nhận đổi size',
@@ -70,7 +123,7 @@ export function evaluateExchangeFollowup(
     };
   }
 
-  if (lastAskPhotoIdx >= 0 && !isShortPhotoMessage && isShortAck) {
+  if (lastAskPhotoIdx >= 0 && !historyState.alreadyReceivedTagPhoto && !isShortPhotoMessage && isShortAck) {
     return {
       source: 'Policy: Nhắc gửi ảnh tem mác',
       replyText:
@@ -125,12 +178,15 @@ export async function runConversationPipeline({
     orderContext = '',
   } = payload || {};
 
+  const historyState = getConversationHistoryState(messages);
+
   // 0. Size-exchange multi-turn follow-up
   const exchangeFollowup = evaluateExchangeFollowup(
     messages,
     lastCustomerMessage,
     hasMediaOnly,
-    hasTrailingMedia
+    hasTrailingMedia,
+    productContext
   );
   if (exchangeFollowup) {
     return buildSafeReplyResponse(
@@ -216,9 +272,13 @@ export async function runConversationPipeline({
     );
   }
 
-  // 1.8 Order Status Advisor
+  // 1.8 Order Status Advisor (skip "not yet delivered" if shop already received tag photo or confirmed exchange in chat)
   const orderAdvice = adviseOrderStatus({ lastCustomerMessage, messages, orderContext });
-  if (orderAdvice.matched && orderAdvice.reply) {
+  if (
+    orderAdvice.matched &&
+    orderAdvice.reply &&
+    !((historyState.alreadyReceivedTagPhoto || historyState.alreadyConfirmedExchange) && /chưa nhận được hàng/i.test(orderAdvice.reply))
+  ) {
     return buildSafeReplyResponse(
       {
         action: 'reply',
@@ -239,8 +299,15 @@ export async function runConversationPipeline({
     );
   }
 
-  // 2. Rules Engine (+ multi-turn KOC context & negation guard for cancel/refund)
+  // 2. Rules Engine (+ multi-turn KOC context & negation guard for cancel/refund & never repeat tag-photo request)
   let ruleResult = matchRule(lastCustomerMessage, rules);
+  if (
+    ruleResult.matched &&
+    (ruleResult.rule.id === 'rule-exchange-size' || ruleResult.rule.id === 'rule-change-before-receive') &&
+    (historyState.alreadyReceivedTagPhoto || historyState.alreadyConfirmedExchange)
+  ) {
+    ruleResult = { matched: false };
+  }
   if (
     ruleResult.matched &&
     (ruleResult.rule.id === 'rule-cancel-order' || ruleResult.rule.id === 'rule-refund') &&
@@ -304,7 +371,11 @@ export async function runConversationPipeline({
       productContext,
       minScore: minKbScore,
     });
-    if (kbResult.matched && kbResult.answer) {
+    const isDuplicateExchangeKb =
+      kbResult.matched &&
+      (historyState.alreadyReceivedTagPhoto || historyState.alreadyConfirmedExchange) &&
+      /(xin ảnh.*tem mác|chưa nhận được hàng)/i.test(kbResult.answer || '');
+    if (kbResult.matched && kbResult.answer && !isDuplicateExchangeKb) {
       return buildSafeReplyResponse(
         {
           action: 'reply',

@@ -231,6 +231,10 @@ export function searchKnowledgeBase(query, chunks = [], { productContext = '', m
     if (queryTokens.length >= 3 && hitCount < 2 && !hasExactPhrase) {
       continue;
     }
+    // Single-token queries (e.g. "Sz s ạ" -> ["size"]) must not hijack multi-topic docs
+    if (queryTokens.length === 1 && chunkTokens.size >= 4 && !hasExactPhrase) {
+      continue;
+    }
 
     // Base coverage of customer query tokens
     let score = hitCount / queryTokens.length;

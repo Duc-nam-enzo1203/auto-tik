@@ -214,6 +214,34 @@ const EVAL_CASES = [
     check: (res) => res.action === 'skip' && res.reason === 'no_rule_and_no_ai',
   },
   {
+    name: 'huykenny1102 (Ảnh 1): Đã gửi ảnh tem mác, khách nhắn "E muốn đổi sz bé e cao 1m65 nặng 62kg" -> KHÔNG xin ảnh lại',
+    input: {
+      lastCustomerMessage: 'E muốn đổi sz bé e cao 1m65 nặng 62kg',
+      productContext: 'Quần Dài Kaki Nam Đen Loca Brand',
+      orderContext: 'Đơn #587316587205592816 | Trạng thái: Đang trung chuyển',
+      messages: [
+        { sender: 'shop', text: 'Mình vui lòng cho shop xin ảnh thể hiện rõ sản phẩm còn nguyên tem mác ạ.' },
+        { sender: 'customer', text: '', hasMedia: true },
+        { sender: 'shop', text: 'Dạ shop đã nhận được ảnh rồi ạ. Bạn muốn đổi sang size gì để shop hỗ trợ mình nhé ạ?' },
+        { sender: 'customer', text: 'E muốn đổi sz bé e cao 1m65 nặng 62kg' },
+      ],
+    },
+    check: (res) => res.action === 'reply' && !/tem mác/i.test(res.replyText) && !/chưa nhận được hàng/i.test(res.replyText),
+  },
+  {
+    name: 'huykenny1102 (Ảnh 2): Đã chốt đổi size thành công, khách nhắn "Sz s ạ" -> KHÔNG báo chưa nhận được hàng',
+    input: {
+      lastCustomerMessage: 'Sz s ạ',
+      orderContext: 'Đơn #587316587205592816 | Trạng thái: Đang trung chuyển',
+      messages: [
+        { sender: 'customer', text: 'Phải đổi sz s ạ sz m em dg nhận k vừa dài quá' },
+        { sender: 'shop', text: 'Dạ, shop đã hỗ trợ đổi size thành công cho mình rồi ạ, hiện tại bộ phận xử lý đổi trả...' },
+        { sender: 'customer', text: 'Sz s ạ' },
+      ],
+    },
+    check: (res) => res.action === 'reply' && /ghi nhận đổi sang size S/i.test(res.replyText) && !/chưa nhận được hàng/i.test(res.replyText),
+  },
+  {
     name: 'Câu hỏi ngoài kịch bản: "Chất vải này giặt máy có bị ra màu không ạ?" -> đẩy sang AI',
     input: { lastCustomerMessage: 'Chất vải này giặt máy có bị ra màu không ạ?' },
     check: (res) => res.action === 'skip' && res.reason === 'no_rule_and_no_ai',
